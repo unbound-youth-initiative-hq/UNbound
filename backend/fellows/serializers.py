@@ -4,10 +4,29 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from .artwork import TASK_ICONS
 from .meeting_timezones import localized_poll_days
-from .models import Task, MeetingAvailability, AvailabilityRequest
+from .models import Task, TaskAttachment, MeetingAvailability, AvailabilityRequest
+
+
+class TaskAttachmentSerializer(serializers.ModelSerializer):
+    kind = serializers.CharField(read_only=True)
+    resource_icon_class = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = TaskAttachment
+        fields = [
+            'title', 'url', 'description', 'resource_type_override', 'resource_icon_override',
+            'kind', 'resource_icon_class',
+        ]
+
+    def validate(self, attrs):
+        required = {field: 'This field is required.' for field in ('title', 'url') if not attrs.get(field)}
+        if required:
+            raise serializers.ValidationError(required)
+        return attrs
 
 
 class TaskSerializer(serializers.ModelSerializer):
+    attachment = TaskAttachmentSerializer(source='published_attachment', required=False, allow_null=True)
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
     can_change_status = serializers.SerializerMethodField()
@@ -22,7 +41,7 @@ class TaskSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'title', 'description', 'scope', 'status', 'source',
             'assigned_to', 'cohort', 'icon', 'color', 'due_date', 'due_time', 'created_at',
-            'availability_request_id', 'can_edit', 'can_delete', 'can_change_status',
+            'availability_request_id', 'can_edit', 'can_delete', 'can_change_status', 'attachment',
         ]
         read_only_fields = ['id', 'created_at', 'source', 'assigned_to', 'cohort', 'availability_request_id']
 
@@ -73,6 +92,25 @@ class TaskSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'due_date': 'Choose a date for this deadline time.'})
             attrs['due_time'] = None
         return attrs
+
+    def create(self, validated_data):
+        attachment_data = validated_data.pop('published_attachment', None)
+        task = super().create(validated_data)
+        if attachment_data is not None:
+            task.attachment = TaskAttachment.objects.create(task=task, **attachment_data)
+        return task
+
+    def update(self, instance, validated_data):
+        change_attachment = 'published_attachment' in validated_data
+        attachment_data = validated_data.pop('published_attachment', None)
+        task = super().update(instance, validated_data)
+        if change_attachment:
+            if attachment_data is None:
+                TaskAttachment.objects.filter(task=task).delete()
+                task.attachment = None
+            else:
+                task.attachment, _ = TaskAttachment.objects.update_or_create(task=task, defaults=attachment_data)
+        return task
 
 
 class MeetingAvailabilitySerializer(serializers.ModelSerializer):

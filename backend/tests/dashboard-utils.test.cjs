@@ -111,6 +111,19 @@ test('availability dates wrap evenly and keep their original order', () => {
   assert.deepEqual(availabilityDateBands(dates.slice(0, 6), 4).map(band => band.length), [3, 3]);
 });
 
+test('task resource cards open safe links and escape labels and markup', () => {
+  const attachment = {
+    title: '<img src=x>', url: 'https://forms.gle/example?a=1&b=2', kind: 'Form',
+    description: '<script>hi</script>', resource_icon_class: 'fa-solid fa-list-check file-doc',
+  };
+  const html = taskCardsMarkup([{ ...task, attachment, can_edit: true }], '');
+  assert.ok(html.includes('href="https://forms.gle/example?a=1&amp;b=2"'));
+  assert.ok(html.includes('fa-list-check file-doc'));
+  assert.ok(html.includes('&lt;img src=x&gt;'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!taskCardsMarkup([{ ...task, attachment: { ...attachment, url: 'javascript:alert(1)' } }], '').includes('class="file-item'));
+});
+
 test('wrapped availability separates dates with different local time labels', () => {
   const dates = Array.from({ length: 8 }, (_, i) => ({
     dayNum: i + 1,

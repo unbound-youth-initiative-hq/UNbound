@@ -707,6 +707,40 @@ document.addEventListener('DOMContentLoaded', () => {
     return { update, values: () => ({ icon: icon.value, color: color.value }) };
   }
 
+  function taskAttachmentFields(form) {
+    const group = form.querySelector('[data-resource-fields]');
+    const fields = ['title', 'url', 'description', 'resource_type_override', 'resource_icon_override'];
+    const controls = fields.map(name => group.querySelector(`[name$="-${name}"]`));
+    const remove = group.querySelector('[data-remove-task-attachment]');
+    let hadAttachment = false;
+    function display(attachment) {
+      controls.forEach((control, i) => { control.value = attachment?.[fields[i]] ?? ''; });
+      controls[1].dispatchEvent(new Event('input'));
+      if (remove) remove.hidden = !attachment;
+    }
+    remove?.addEventListener('click', () => {
+      display(null);
+      controls[0].focus();
+    });
+    group.addEventListener('invalid', () => { group.open = true; }, true);
+    return {
+      set(attachment) {
+        hadAttachment = Boolean(attachment);
+        display(attachment);
+        group.open = hadAttachment;
+      },
+      values() {
+        const attachment = Object.fromEntries(fields.map((field, i) => [field, controls[i].value.trim()]));
+        if (!Object.values(attachment).some(Boolean)) return hadAttachment ? { attachment: null } : {};
+        if (!attachment.title || !safeUrl(attachment.url, '')) {
+          group.open = true;
+          throw new Error('Enter a resource title and a valid HTTPS link.');
+        }
+        return { attachment };
+      },
+    };
+  }
+
   function saveTask(url, method, data) {
     return fetch(url, {
       method,
@@ -718,6 +752,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-task-scope]').forEach(form => {
     const deadline = taskDeadlineFields(form);
     const appearance = taskAppearanceFields(form);
+    const attachment = taskAttachmentFields(form);
     const feedback = form.querySelector('.form-feedback');
     const submit = form.querySelector('[type="submit"]');
     form.addEventListener('submit', async event => {
@@ -727,10 +762,13 @@ document.addEventListener('DOMContentLoaded', () => {
       feedback.textContent = '';
       submit.disabled = true;
       try {
-        await saveTask('/api/tasks/', 'POST', { title, scope: form.dataset.taskScope, ...deadline.values(), ...appearance.values() });
+        await saveTask('/api/tasks/', 'POST', {
+          title, scope: form.dataset.taskScope, ...deadline.values(), ...appearance.values(), ...attachment.values(),
+        });
         form.reset();
         appearance.update();
         deadline.set(null, null);
+        attachment.set(null);
         form.querySelector('details').open = false;
         loadTasks();
       } catch (error) {
@@ -746,6 +784,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('taskDeadlineForm');
     const deadline = taskDeadlineFields(form);
     const appearance = taskAppearanceFields(form);
+    const attachment = taskAttachmentFields(form);
     const feedback = form.querySelector('.form-feedback');
     const submit = form.querySelector('[type="submit"]');
     const cancel = form.querySelector('[type="button"]');
@@ -766,6 +805,7 @@ document.addEventListener('DOMContentLoaded', () => {
       icon.value = button.dataset.icon;
       form.elements.color.value = button.dataset.color;
       appearance.update();
+      attachment.set(JSON.parse(button.dataset.taskAttachment));
       feedback.textContent = '';
       deadlineDialog.showModal();
     });
@@ -781,7 +821,9 @@ document.addEventListener('DOMContentLoaded', () => {
       feedback.textContent = '';
       submit.disabled = cancel.disabled = true;
       try {
-        await saveTask(`/api/tasks/${id}/`, 'PATCH', { ...deadline.values(), ...appearance.values() });
+        await saveTask(`/api/tasks/${id}/`, 'PATCH', {
+          ...deadline.values(), ...appearance.values(), ...attachment.values(),
+        });
         deadlineDialog.close();
         loadTasks();
       } catch (error) {

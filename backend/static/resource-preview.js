@@ -4,7 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function initialize(root) {
     root.querySelectorAll('[data-resource-preview]').forEach(preview => {
       if (preview.closest('.empty-form')) return;
-      const scope = preview.closest('.inline-related, form');
+      const scope = preview.closest('[data-resource-fields], .inline-related, form');
       const field = name => scope.querySelector(`[name="${name}"], [name$="-${name}"]`);
       const url = field('url');
       if (!url) return;

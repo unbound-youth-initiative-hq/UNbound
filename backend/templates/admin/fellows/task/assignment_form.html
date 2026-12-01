@@ -1,8 +1,10 @@
 {% extends "admin/base_site.html" %}
 
+{% block extrahead %}{{ block.super }}{{ media }}{% endblock %}
+
 {% block content %}
   <h1>Assign a task</h1>
-  <p>Assignments created here are marked as assigned by UNbound. Individual mode creates one task per fellow; team mode creates one shared task per cohort.</p>
+  <p>Individual mode creates one task per fellow. Team mode creates one shared task per cohort. Bulk assignments also include eligible recipients who join later.</p>
   <form method="post" novalidate>
     {% csrf_token %}
     {{ form.non_field_errors }}
@@ -13,6 +15,7 @@
     <p id="cohort-target-row">{{ form.cohort.errors }}{{ form.cohort.label_tag }} {{ form.cohort }}</p>
     {{ form.due_date.errors }}<p>{{ form.due_date.label_tag }} {{ form.due_date }}<br>{{ form.due_date.help_text }}</p>
     <p id="assignment-audience" role="status"></p>
+    {% include 'task-attachment-fields.html' %}
     <div class="submit-row">
       <input type="submit" value="Create assignment" class="default">
       <a href="{% url 'admin:fellows_task_changelist' %}" class="closelink">Cancel</a>
@@ -40,16 +43,18 @@
         let count = 0;
         if (value === "fellow") count = fellow.value ? 1 : 0;
         else if (showCohort) count = counts.cohorts[cohort.value] || 0;
+        else if (value === "all_cohorts_team") count = counts.total - counts.unassigned;
         else if (value) count = counts.total;
 
         if (!value) audience.textContent = "";
-        else if (value === "all_cohorts_team" && counts.unassigned) {
-          audience.textContent = "Assign every fellow to a cohort before using this shared-team option.";
-        } else {
+        else {
           const completion = value.endsWith("_team")
             ? "One fellow completes the assignment for their whole cohort."
             : "Each fellow completes their own assignment.";
-          audience.textContent = `${count} active fellow${count === 1 ? "" : "s"}. ${completion}`;
+          const waiting = value === "all_cohorts_team" && counts.unassigned
+            ? " Fellows without a cohort get access once they join one."
+            : "";
+          audience.textContent = `${count} active fellow${count === 1 ? "" : "s"} today. ${completion}${waiting}`;
         }
       }
 

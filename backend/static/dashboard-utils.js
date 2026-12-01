@@ -63,6 +63,24 @@
     return data;
   }
 
+  function taskAttachmentMarkup(attachment) {
+    const url = safeUrl(attachment?.url, '');
+    if (!url) return '';
+    const className = /^fa-(?:solid|regular) fa-[a-z0-9-]+ file-[a-z0-9-]+$/.test(attachment.resource_icon_class)
+      ? attachment.resource_icon_class : 'fa-solid fa-link file-generic';
+    return `<a class="file-item drive-resource task-attachment" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">
+      <span class="file-info">
+        <i class="${className}" aria-hidden="true"></i>
+        <span class="file-text">
+          <span class="file-name">${escapeHtml(attachment.title)}</span>
+          <span class="file-meta">${escapeHtml(attachment.kind)}</span>
+          ${attachment.description ? `<span class="file-meta">${escapeHtml(attachment.description)}</span>` : ''}
+        </span>
+        <i class="fa-solid fa-arrow-up-right-from-square drive-open-icon" aria-hidden="true"></i>
+      </span>
+    </a>`;
+  }
+
   function taskCardsMarkup(tasks, emptyMessage) {
     if (!tasks.length) return `<div class="empty-state">${escapeHtml(emptyMessage)}</div>`;
     return tasks.map(task => {
@@ -81,7 +99,8 @@
           <div class="proto-task-title">${escapeHtml(task.title)}</div>
           ${task.description ? `<div class="proto-task-desc">${escapeHtml(task.description)}</div>` : ''}
           ${task.due_date ? `<div class="proto-task-desc">Due ${escapeHtml(task.due_date)}${task.due_time ? ` · ${formatTaskTime(task.due_time)}` : ''}</div>` : ''}
-          ${task.can_edit === true ? `<button class="btn btn-ghost btn-sm task-deadline-edit" type="button" data-task-deadline-id="${id}" data-task-title="${escapeHtml(task.title)}" data-icon="${icon}" data-color="${color}" data-due-date="${escapeHtml(task.due_date || '')}" data-due-time="${escapeHtml(task.due_time || '')}">Edit task details</button>` : ''}
+          ${taskAttachmentMarkup(task.attachment)}
+          ${task.can_edit === true ? `<button class="btn btn-ghost btn-sm task-deadline-edit" type="button" data-task-deadline-id="${id}" data-task-title="${escapeHtml(task.title)}" data-icon="${icon}" data-color="${color}" data-due-date="${escapeHtml(task.due_date || '')}" data-due-time="${escapeHtml(task.due_time || '')}" data-task-attachment="${escapeHtml(JSON.stringify(task.attachment ?? null))}">Edit task details</button>` : ''}
           ${requestId ? `<button class="btn btn-ghost btn-open-w2m-task" type="button" onclick="openWhenBound(${requestId})"><i class="fa-solid fa-calendar-check"></i> Open WhenBound</button>` : ''}
         </div>
         <div class="proto-task-actions">
