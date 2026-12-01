@@ -51,3 +51,14 @@ a.file-info:hover .file-name { color: var(--accent-dk, #075d72); }
 
 .field-resource_preview > div > .flex-container { flex-wrap: wrap; }
 .field-resource_preview .readonly { min-width: 0; flex: 1 1 16rem; }
+
+.task-attachment-fields { margin-block: 10px; }
+.task-attachment-fields summary { cursor: pointer; font-weight: 650; }
+.task-attachment-fields .help { margin-block: 6px; }
+.task-attachment-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 8px; margin-block: 8px; }
+.task-attachment-inputs label { display: block; }
+.task-attachment-inputs input,
+.task-attachment-inputs textarea,
+.task-attachment-inputs select { box-sizing: border-box; width: 100%; max-width: 100%; }
+.task-attachment { margin-top: 6px; text-decoration: none; }
+.task-attachment:hover .file-name { color: var(--accent-dk, #075d72); }

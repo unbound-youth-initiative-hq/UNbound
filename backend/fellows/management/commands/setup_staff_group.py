@@ -7,7 +7,8 @@ class Command(BaseCommand):
         group, _ = Group.objects.get_or_create(name='UNbound coordinators')
         models = [
             'chapter', 'cohort', 'cohortdrivelink', 'shareddriveresource', 'confirmedmeeting',
-            'phase', 'fellow', 'task', 'availabilityrequest', 'badge', 'fellowbadge', 'invitecode', 'sdg',
+            'phase', 'fellow', 'task', 'bulktaskassignment', 'taskattachment',
+            'availabilityrequest', 'badge', 'fellowbadge', 'invitecode', 'sdg',
         ]
         permissions = list(Permission.objects.filter(content_type__app_label='fellows', content_type__model__in=models))
         permissions += list(Permission.objects.filter(content_type__app_label='auth', codename='view_user'))

@@ -6,23 +6,24 @@ from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.options import IncorrectLookupParameters
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseForbidden, HttpResponseNotAllowed
 from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
 from .badges_engine import evaluate_and_sync_badges
-from .forms import AvailabilityRequestAdminForm, BadgeAdminForm, InviteBatchForm, SharedDriveResourceForm
+from .forms import AvailabilityRequestAdminForm, BadgeAdminForm, InviteBatchForm, SharedDriveResourceForm, TaskAttachmentForm
 from .models import (
     Chapter, Cohort, CohortDriveLink, ConfirmedMeeting, SharedDriveResource, SDG, Fellow, Task, MeetingAvailability, Badge, FellowBadge,
-    InviteCode, AvailabilityRequest, Phase, ReminderBatch, ReminderDelivery,
+    InviteCode, AvailabilityRequest, Phase, ReminderBatch, ReminderDelivery, BulkTaskAssignment, TaskAttachment,
 )
 from .resource_appearance import RESOURCE_PREVIEW_OPTIONS
+from .task_assignments import adopt_existing_tasks, publish_bulk_assignment, sync_assignment
 
 
 from .reminder_content import (
@@ -164,10 +165,8 @@ class FellowBadgeInline(admin.TabularInline):
 class TaskAssignmentForm(forms.Form):
     TARGET_CHOICES = [
         ("fellow", "One fellow"),
-        ("cohort_individual", "One cohort — each fellow completes it"),
         ("cohort_team", "One cohort — shared team assignment"),
-        ("all_fellows_individual", "All fellows — each gets an individual task"),
-        ("all_cohorts_team", "All fellows — one shared task per cohort"),
+        *BulkTaskAssignment.Audience.choices,
     ]
 
     title = forms.CharField(max_length=300)
@@ -194,26 +193,10 @@ class TaskAssignmentForm(forms.Form):
         mode = cleaned.get("target_mode")
         fellow = cleaned.get("fellow")
         cohort = cleaned.get("cohort")
-        eligible = Fellow.objects.filter(role=Fellow.Role.FELLOW, user__is_active=True)
-
         if mode == "fellow" and not fellow:
             self.add_error("fellow", "Choose the fellow who should receive this task.")
-        elif mode in {"cohort_individual", "cohort_team"}:
-            if not cohort:
-                self.add_error("cohort", "Choose a cohort.")
-            elif not eligible.filter(cohort=cohort).exists():
-                self.add_error("cohort", "This cohort has no active fellows to assign.")
-        elif mode == "all_fellows_individual" and not eligible.exists():
-            self.add_error("target_mode", "There are no active fellows to assign.")
-        elif mode == "all_cohorts_team":
-            if not eligible.exists():
-                self.add_error("target_mode", "There are no active fellows to assign.")
-            elif eligible.filter(cohort__isnull=True).exists():
-                self.add_error(
-                    "target_mode",
-                    "A shared team task needs every active fellow to belong to a cohort. "
-                    "Assign the cohortless fellows individually first.",
-                )
+        elif mode in {"cohort_individual", "cohort_team"} and not cohort:
+            self.add_error("cohort", "Choose a cohort.")
 
         if mode == "fellow":
             cleaned["cohort"] = None
@@ -223,6 +206,22 @@ class TaskAssignmentForm(forms.Form):
             cleaned["fellow"] = None
             cleaned["cohort"] = None
         return cleaned
+
+
+class AdoptTaskAssignmentForm(forms.Form):
+    audience = forms.ChoiceField(choices=BulkTaskAssignment.Audience.choices)
+    cohort = forms.ModelChoiceField(
+        queryset=Cohort.objects.all(), required=False, help_text='Choose the original cohort for a one-cohort assignment.',
+    )
+
+    def clean(self):
+        data = super().clean()
+        if data.get('audience') == BulkTaskAssignment.Audience.COHORT_INDIVIDUAL:
+            if not data.get('cohort'):
+                self.add_error('cohort', 'Choose the original cohort.')
+        else:
+            data['cohort'] = None
+        return data
 
 
 @admin.register(Fellow)
@@ -346,17 +345,95 @@ def overdue_tasks(queryset, *, now=None):
     )
 
 
+class TaskAttachmentInline(ResourceAppearanceAdmin, admin.StackedInline):
+    model = TaskAttachment
+    fk_name = 'task'
+    extra = 1
+    max_num = 1
+    fields = [
+        'title', 'url', 'description', ('resource_type_override', 'resource_icon_override'),
+        'resource_preview', 'is_published',
+    ]
+    readonly_fields = ['resource_preview']
+
+
+class BulkTaskAttachmentInline(TaskAttachmentInline):
+    fk_name = 'assignment'
+
+
+@admin.register(BulkTaskAssignment)
+class BulkTaskAssignmentAdmin(admin.ModelAdmin):
+    list_display = ['title', 'audience', 'cohort', 'due_date', 'assign_to_future']
+    list_filter = ['audience', 'assign_to_future']
+    search_fields = ['title', 'description']
+    readonly_fields = ['title', 'description', 'audience', 'cohort', 'due_date']
+    fields = [*readonly_fields, 'assign_to_future']
+    inlines = [BulkTaskAttachmentInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if 'assign_to_future' in form.changed_data and obj.assign_to_future:
+            transaction.on_commit(lambda: sync_assignment(obj.pk), robust=True)
+
+
 @admin.register(Task)
-class TaskAdmin(admin.ModelAdmin):
+class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
     form = TaskEditForm
     change_list_template = "admin/fellows/task/change_list.html"
-    actions = ['prepare_selected_task_drafts']
+    actions = ['prepare_selected_task_drafts', 'track_future_recipients']
     list_display = ['title', 'assigned_to', 'scope', 'status', 'source', 'due_date', 'due_time', 'created_at']
     list_filter = [OverdueTaskFilter, 'status', 'scope', 'source', 'cohort']
     search_fields = ['title', 'description', 'assigned_to__user__email', 'assigned_to__user__first_name', 'assigned_to__user__last_name']
     list_select_related = ['assigned_to__user', 'cohort']
-    fieldsets = [('Assignment', {'fields': ('title', 'description', 'source', 'status', ('due_date', 'due_time'))}), ('Who completes it', {'fields': ('scope', 'assigned_to', 'cohort')}), ('Appearance', {'fields': ('icon', 'color'), 'classes': ('collapse',)})]
+    readonly_fields = ['bulk_assignment_link']
+    fieldsets = [('Assignment', {'fields': ('title', 'description', 'source', 'status', ('due_date', 'due_time'))}), ('Who completes it', {'fields': ('scope', 'assigned_to', 'cohort', 'bulk_assignment_link')}), ('Appearance', {'fields': ('icon', 'color'), 'classes': ('collapse',)})]
     autocomplete_fields = ['assigned_to', 'cohort']
+    inlines = [TaskAttachmentInline]
+
+    def get_inlines(self, request, obj=None):
+        return [] if getattr(obj, 'bulk_recipient', None) else super().get_inlines(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if getattr(obj, 'bulk_recipient', None):
+            return [*fields, 'scope', 'assigned_to', 'cohort', 'source']
+        return fields
+
+    @admin.display(description='Bulk assignment')
+    def bulk_assignment_link(self, obj):
+        recipient = getattr(obj, 'bulk_recipient', None)
+        if recipient:
+            url = reverse('admin:fellows_bulktaskassignment_change', args=[recipient.assignment_id])
+            return format_html('<a href="{}">Manage future recipients and shared resource</a>', url)
+        return None
+
+    def has_track_future_permission(self, request):
+        return self.has_add_permission(request) and self.has_change_permission(request)
+
+    @admin.action(permissions=['track_future'], description='Assign these existing tasks to future recipients')
+    def track_future_recipients(self, request, queryset):
+        confirmation = 'confirm_future_recipients' in request.POST
+        form = AdoptTaskAssignmentForm(request.POST if confirmation else None)
+        if confirmation and form.is_valid():
+            try:
+                assignment = adopt_existing_tasks(queryset, **form.cleaned_data)
+            except ValidationError as error:
+                form.add_error(None, error)
+            else:
+                self.message_user(request, 'Future recipients will receive this assignment automatically.', messages.SUCCESS)
+                if request.user.has_perm('fellows.view_bulktaskassignment'):
+                    return redirect('admin:fellows_bulktaskassignment_change', assignment.pk)
+                return redirect('admin:fellows_task_changelist')
+        return render(request, 'admin/fellows/task/track_future_recipients.html', {
+            **self.admin_site.each_context(request),
+            'title': 'Assign to future recipients', 'form': form, 'tasks': queryset,
+        })
 
     def has_task_drafts_permission(self, request):
         return self.has_view_or_change_permission(request) and request.user.has_perm('fellows.change_fellow')
@@ -408,25 +485,30 @@ class TaskAdmin(admin.ModelAdmin):
             return HttpResponseForbidden("You do not have permission to assign tasks.")
 
         form = TaskAssignmentForm(request.POST if request.method == 'POST' else None)
-        if request.method == "POST" and form.is_valid():
+        attachment_form = TaskAttachmentForm(
+            form.data if form.is_bound else None, prefix='attachment', empty_permitted=True,
+            use_required_attribute=False,
+        )
+        if form.is_bound and form.is_valid() and attachment_form.is_valid():
             data = form.cleaned_data
             mode = data["target_mode"]
-            scope = Task.Scope.TEAM if mode.endswith("_team") else Task.Scope.PERSONAL
+            details = {field: data[field] for field in ('title', 'description', 'due_date', 'cohort')}
             with transaction.atomic():
-                created = Task.assign_task(
-                    title=data["title"],
-                    description=data["description"],
-                    scope=scope,
-                    due_date=data["due_date"],
-                    target_mode=mode,
-                    fellow=data["fellow"],
-                    cohort=data["cohort"],
-                    source=Task.Source.UNBOUND,
-                )
-            if created:
+                assignment = None
+                if mode in BulkTaskAssignment.Audience.values:
+                    assignment, created = publish_bulk_assignment(**details, audience=mode)
+                else:
+                    created = Task.assign_task(**details, target_mode=mode, fellow=data["fellow"])
+                if attachment_form.has_changed() and (assignment or created):
+                    attachment = attachment_form.save(commit=False)
+                    attachment.assignment = assignment
+                    attachment.task = None if assignment else created[0]
+                    attachment.save()
+            if assignment or created:
+                future = ' New eligible recipients will receive it automatically.' if assignment else ''
                 self.message_user(
                     request,
-                    f"Created {len(created)} UNbound task record(s).",
+                    f"Created {len(created)} UNbound task record(s).{future}",
                     level=messages.SUCCESS,
                 )
                 return redirect("admin:fellows_task_changelist")
@@ -440,6 +522,9 @@ class TaskAdmin(admin.ModelAdmin):
             **self.admin_site.each_context(request),
             "title": "Assign a task",
             "opts": self.model._meta,
+            "media": self.media,
+            "attachment_form": attachment_form,
+            "resource_preview_options": RESOURCE_PREVIEW_OPTIONS,
             "form": form,
             "recipient_counts": {
                 "cohorts": recipient_count_by_cohort,

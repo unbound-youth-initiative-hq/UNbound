@@ -329,6 +329,36 @@ class Fellow(models.Model):
         ordering = ['user__last_name', 'user__first_name']
 
 
+class BulkTaskAssignment(models.Model):
+    class Audience(models.TextChoices):
+        COHORT_INDIVIDUAL = 'cohort_individual', 'One cohort — each fellow completes it'
+        ALL_INDIVIDUAL = 'all_fellows_individual', 'All fellows — each gets an individual task'
+        ALL_TEAM = 'all_cohorts_team', 'All fellows — one shared task per cohort'
+
+    title = models.CharField(max_length=300)
+    description = models.TextField(blank=True)
+    due_date = models.DateField(null=True, blank=True)
+    icon = models.CharField(max_length=20, blank=True)
+    color = models.CharField(max_length=10, blank=True)
+    audience = models.CharField(max_length=24, choices=Audience.choices)
+    cohort = models.ForeignKey(Cohort, on_delete=models.CASCADE, null=True, blank=True)
+    assign_to_future = models.BooleanField(
+        default=True, help_text='Clear this to stop assigning to new recipients. Existing tasks stay assigned.',
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(audience='cohort_individual', cohort__isnull=False)
+                | models.Q(audience__in=['all_fellows_individual', 'all_cohorts_team'], cohort__isnull=True),
+                name='bulk_task_assignment_audience_cohort',
+            ),
+        ]
+
+    def __str__(self):
+        return self.title
+
+
 def availability_task_visibility_filter(fellow):
     """Return a Task queryset filter for availability requests visible to this fellow."""
     if (
@@ -393,6 +423,13 @@ class Task(models.Model):
         related_name='tasks'
     )
 
+    @property
+    def published_attachment(self):
+        recipient = getattr(self, 'bulk_recipient', None)
+        owner = recipient.assignment if recipient else self
+        attachment = getattr(owner, 'attachment', None)
+        return attachment if attachment and attachment.is_published else None
+
     def can_manage(self, user):
         """Only the creator can change or delete a self-created assignment."""
         fellow = getattr(user, 'fellow_profile', None)
@@ -433,96 +470,30 @@ class Task(models.Model):
         - 'all_cohorts_team': 1 shared team task per cohort with active fellows.
         - 'all_fellows_individual': 1 personal task per active fellow.
         """
-        created_tasks = []
-        eligible_fellows = Fellow.objects.filter(
-            role=Fellow.Role.FELLOW,
-            user__is_active=True,
-        )
-        default_icon = icon or ('fa-pen-to-square' if scope == cls.Scope.TEAM else 'fa-check')
-        default_color = color or ('#00B4D8' if scope == cls.Scope.TEAM else '#e0a009')
+        if target_mode in BulkTaskAssignment.Audience.values:
+            from .task_assignments import publish_bulk_assignment
 
-        if target_mode == 'all_cohorts_team':
-            # A shared assignment is represented by one task row per cohort.
-            # Limit those rows to cohorts that currently have active fellows.
-            cohorts = Cohort.objects.filter(fellows__in=eligible_fellows).distinct()
-            for c in cohorts:
-                t = cls.objects.create(
-                    title=title,
-                    description=description,
-                    scope=cls.Scope.TEAM,
-                    source=source,
-                    cohort=c,
-                    assigned_to=None,
-                    due_date=due_date,
-                    icon=default_icon,
-                    color=default_color,
-                    availability_request=availability_request,
-                )
-                created_tasks.append(t)
-
-        elif target_mode == 'all_fellows_individual':
-            for f in eligible_fellows:
-                t = cls.objects.create(
-                    title=title,
-                    description=description,
-                    scope=cls.Scope.PERSONAL,
-                    source=source,
-                    cohort=f.cohort,
-                    assigned_to=f,
-                    due_date=due_date,
-                    icon=default_icon,
-                    color=default_color,
-                    availability_request=availability_request,
-                )
-                created_tasks.append(t)
-
-        elif target_mode == 'cohort_team' and cohort:
-            t = cls.objects.create(
-                title=title,
-                description=description,
-                scope=cls.Scope.TEAM,
-                source=source,
-                cohort=cohort,
-                assigned_to=None,
-                due_date=due_date,
-                icon=default_icon,
-                color=default_color,
-                availability_request=availability_request,
+            if source != cls.Source.UNBOUND or availability_request is not None:
+                raise ValueError('Bulk assignments are for coordinator tasks.')
+            _, tasks = publish_bulk_assignment(
+                title=title, description=description, due_date=due_date, icon=icon, color=color,
+                audience=target_mode, cohort=cohort,
             )
-            created_tasks.append(t)
+            return tasks
 
-        elif target_mode == 'cohort_individual' and cohort:
-            for f in eligible_fellows.filter(cohort=cohort):
-                t = cls.objects.create(
-                    title=title,
-                    description=description,
-                    scope=cls.Scope.PERSONAL,
-                    source=source,
-                    cohort=cohort,
-                    assigned_to=f,
-                    due_date=due_date,
-                    icon=default_icon,
-                    color=default_color,
-                    availability_request=availability_request,
-                )
-                created_tasks.append(t)
-
+        if target_mode == 'cohort_team' and cohort:
+            scope, fellow = cls.Scope.TEAM, None
         elif fellow:
-            t = cls.objects.create(
-                title=title,
-                description=description,
-                scope=scope,
-                source=source,
-                cohort=cohort or fellow.cohort,
-                assigned_to=fellow,
-                due_date=due_date,
-                icon=default_icon,
-                color=default_color,
-                availability_request=availability_request,
-            )
-            created_tasks.append(t)
+            cohort = cohort or fellow.cohort
+        else:
+            return []
 
-        return created_tasks
+        return [cls.objects.create(
+            title=title, description=description, scope=scope, source=source, cohort=cohort,
+            assigned_to=fellow, due_date=due_date, availability_request=availability_request,
+            icon=icon or ('fa-pen-to-square' if scope == cls.Scope.TEAM else 'fa-check'),
+            color=color or ('#00B4D8' if scope == cls.Scope.TEAM else '#e0a009'),
+        )]
 
     def __str__(self):
         return f"[{self.get_status_display()}] {self.title}"
@@ -533,6 +504,42 @@ class Task(models.Model):
             models.CheckConstraint(
                 condition=models.Q(due_time__isnull=True) | models.Q(due_date__isnull=False, source='self'),
                 name='task_due_time_requires_self_task_and_date',
+            ),
+        ]
+
+
+class BulkTaskRecipient(models.Model):
+    assignment = models.ForeignKey(BulkTaskAssignment, on_delete=models.CASCADE, related_name='recipients')
+    fellow = models.ForeignKey(Fellow, on_delete=models.CASCADE, null=True, blank=True)
+    cohort = models.ForeignKey(Cohort, on_delete=models.CASCADE, null=True, blank=True)
+    # Keep the recipient if staff removes their task, so it stays removed.
+    task = models.OneToOneField(Task, on_delete=models.SET_NULL, null=True, related_name='bulk_recipient')
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(fellow__isnull=False, cohort__isnull=True)
+                | models.Q(fellow__isnull=True, cohort__isnull=False),
+                name='bulk_task_recipient_one_target',
+            ),
+            models.UniqueConstraint(fields=['assignment', 'fellow'], name='bulk_task_unique_fellow'),
+            models.UniqueConstraint(fields=['assignment', 'cohort'], name='bulk_task_unique_cohort'),
+        ]
+
+
+class TaskAttachment(DriveResource):
+    task = models.OneToOneField(Task, on_delete=models.CASCADE, null=True, blank=True, related_name='attachment')
+    assignment = models.OneToOneField(
+        BulkTaskAssignment, on_delete=models.CASCADE, null=True, blank=True, related_name='attachment',
+    )
+    is_published = models.BooleanField(default=True)
+
+    class Meta(DriveResource.Meta):
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(task__isnull=False, assignment__isnull=True)
+                | models.Q(task__isnull=True, assignment__isnull=False),
+                name='task_attachment_one_owner',
             ),
         ]
 

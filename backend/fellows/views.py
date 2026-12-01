@@ -44,7 +44,8 @@ from .models import (
     AvailabilityRequest, ConfirmedMeeting, Phase, SharedDriveResource, availability_task_visibility_filter,
 )
 from .calendar_export import meeting_calendar
-from .forms import DrivePinForm
+from .forms import DrivePinForm, TaskAttachmentForm
+from .resource_appearance import RESOURCE_PREVIEW_OPTIONS
 from .serializers import MeetingAvailabilitySerializer, TaskSerializer, AvailabilityRequestSerializer
 from .badges_engine import badge_rank_title, evaluate_and_sync_badges
 
@@ -125,6 +126,10 @@ def dashboard_view(request, drive=False):
         'meeting_timezone': fellow.meeting_timezone,
         'meeting_timezones': meeting_timezone_choices(),
         'task_icons': TASK_ICONS,
+        'resource_preview_options': RESOURCE_PREVIEW_OPTIONS,
+        'team_attachment_form': TaskAttachmentForm(prefix='team-attachment', use_required_attribute=False),
+        'personal_attachment_form': TaskAttachmentForm(prefix='personal-attachment', use_required_attribute=False),
+        'edit_attachment_form': TaskAttachmentForm(prefix='edit-attachment', use_required_attribute=False),
     })
 
 
@@ -533,8 +538,8 @@ class TaskViewSet(viewsets.ModelViewSet):
         else:
             qs = Task.objects.filter(assigned_to=fellow)
 
-        return qs.filter(
-            availability_task_visibility_filter(fellow)
+        return qs.filter(availability_task_visibility_filter(fellow)).select_related(
+            'attachment', 'bulk_recipient__assignment__attachment',
         ).order_by('-created_at')
 
     def perform_create(self, serializer):

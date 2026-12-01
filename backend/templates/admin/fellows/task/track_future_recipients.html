@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+  <h1>{{ title }}</h1>
+  <p>Confirm the original audience for these tasks. Select all copies of one assignment so everyone keeps their existing task and completion status.</p>
+  <ul>
+    {% for task in tasks %}
+      <li>{{ task.title }} · {{ task.assigned_to|default:task.cohort }}</li>
+    {% endfor %}
+  </ul>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    {% for task in tasks %}<input type="hidden" name="_selected_action" value="{{ task.pk }}">{% endfor %}
+    <input type="hidden" name="action" value="track_future_recipients">
+    <div class="submit-row">
+      <input type="submit" name="confirm_future_recipients" value="Save audience" class="default">
+      <a href="{% url 'admin:fellows_task_changelist' %}" class="closelink">Cancel</a>
+    </div>
+  </form>
+{% endblock %}

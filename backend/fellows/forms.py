@@ -7,7 +7,7 @@ from django.core import signing
 from django.db.models import Count, Max
 from PIL import Image, UnidentifiedImageError
 
-from .models import AvailabilityRequest, Badge, Cohort, CohortDriveLink, SharedDriveResource
+from .models import AvailabilityRequest, Badge, Cohort, CohortDriveLink, SharedDriveResource, TaskAttachment
 
 
 class InviteBatchForm(forms.Form):
@@ -149,6 +149,13 @@ class SharedDriveResourceForm(forms.ModelForm):
         elif audience == SharedDriveResource.Audience.ALL and 'cohorts' in cleaned:
             cleaned['cohorts'] = []
         return cleaned
+
+
+class TaskAttachmentForm(forms.ModelForm):
+    class Meta:
+        model = TaskAttachment
+        fields = ['title', 'url', 'description', 'resource_type_override', 'resource_icon_override']
+        widgets = {'description': forms.Textarea(attrs={'rows': 2})}
 
 
 class BadgeAdminForm(forms.ModelForm):

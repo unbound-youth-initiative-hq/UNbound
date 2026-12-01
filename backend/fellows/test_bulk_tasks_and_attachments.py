@@ -1,0 +1,170 @@
+from datetime import date
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.core.management import call_command
+from django.test import TestCase
+from django.urls import reverse
+from rest_framework.test import APIClient
+
+from .models import BulkTaskAssignment, Cohort, Fellow, Task, TaskAttachment
+from .task_assignments import publish_bulk_assignment, sync_assignment
+
+
+class BulkTasksAndAttachmentsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        today = date(2026, 11, 30)
+        cls.cohort = Cohort.objects.create(name='Launch', start_date=today, end_date=today)
+        cls.other = Cohort.objects.create(name='Next', start_date=today, end_date=today)
+        cls.owner = cls.make_fellow('owner', cohort=cls.cohort)
+        cls.attachment = {'title': 'Working document', 'url': 'https://docs.google.com/document/d/abc/edit'}
+
+    @classmethod
+    def make_fellow(cls, name, **profile):
+        return Fellow.objects.create(user=get_user_model().objects.create_user(name), **profile)
+
+    def sign_in_coordinator(self):
+        call_command('setup_staff_group', verbosity=0)
+        staff = get_user_model().objects.create_user('coordinator', password='test-password', is_staff=True)
+        staff.groups.add(Group.objects.get(name='UNbound coordinators'))
+        self.client.post(reverse('admin:login'), {
+            'username': staff.username, 'password': 'test-password', 'next': '/admin/',
+        })
+
+    def new_fellow(self, name, **profile):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.make_fellow(name, **profile)
+
+    def test_admin_bulk_assignment_gives_late_fellows_the_published_attachment_once(self):
+        self.sign_in_coordinator()
+        url = reverse('admin:fellows_task_assign')
+        self.assertContains(self.client.get(url), 'resource-preview.js')
+        data = {
+            'title': 'Read this', 'target_mode': BulkTaskAssignment.Audience.COHORT_INDIVIDUAL,
+            'cohort': self.cohort.pk, 'attachment-title': self.attachment['title'],
+            'attachment-url': 'http://example.org/', 'attachment-resource_icon_override': 'guide',
+        }
+        self.assertContains(self.client.post(url, data), 'Enter a valid HTTPS link')
+        self.assertFalse(BulkTaskAssignment.objects.exists())
+        data['attachment-url'] = self.attachment['url']
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        assignment = BulkTaskAssignment.objects.get()
+        existing = Task.objects.get()
+        existing.status = Task.Status.COMPLETE
+        existing.save(update_fields=['status'])
+
+        late = self.new_fellow('late', cohort=self.cohort)
+        outsider = self.new_fellow('other-cohort', cohort=self.other)
+        self.new_fellow('mentor', cohort=self.cohort, role=Fellow.Role.MENTOR)
+        with self.captureOnCommitCallbacks(execute=True):
+            late.save()
+        sync_assignment(assignment.pk)
+        self.assertEqual(assignment.recipients.count(), 2)
+        self.assertEqual(Task.objects.get(pk=existing.pk).status, Task.Status.COMPLETE)
+        task = Task.objects.get(assigned_to=late)
+        api = APIClient()
+        api.force_authenticate(late.user)
+        attachment = api.get(f'/api/tasks/{task.pk}/').data['attachment']
+        self.assertEqual(attachment['kind'], 'File')
+        self.assertIn('fa-book', attachment['resource_icon_class'])
+        self.assertEqual(api.patch(f'/api/tasks/{task.pk}/', {'attachment': None}, format='json').status_code, 403)
+        api.force_authenticate(outsider.user)
+        self.assertEqual(api.get(f'/api/tasks/{task.pk}/').status_code, 404)
+
+        edit_url = reverse('admin:fellows_bulktaskassignment_change', args=[assignment.pk])
+        self.assertContains(self.client.get(edit_url), 'Fellow dashboard preview')
+        attachment = assignment.attachment
+        edit_data = {
+            'attachment-TOTAL_FORMS': '1', 'attachment-INITIAL_FORMS': '1',
+            'attachment-0-id': attachment.pk, 'attachment-0-title': attachment.title,
+            'attachment-0-url': attachment.url, 'attachment-0-resource_type_override': 'website',
+            '_save': 'Save',
+        }
+        response = self.client.post(edit_url, edit_data)
+        self.assertEqual(response.status_code, 302, response.context and response.context['errors'])
+        attachment.refresh_from_db()
+        self.assertFalse(attachment.is_published)
+        self.assertEqual(attachment.kind, 'Website')
+        api.force_authenticate(late.user)
+        self.assertIsNone(api.get(f'/api/tasks/{task.pk}/').data['attachment'])
+
+    def test_team_assignment_creates_one_shared_task_when_a_cohort_gets_its_first_fellow(self):
+        assignment, [initial] = publish_bulk_assignment(audience=BulkTaskAssignment.Audience.ALL_TEAM, title='Team work')
+        self.assertEqual(initial.cohort_id, self.cohort.pk)
+        first = self.new_fellow('first', cohort=self.other)
+        task = Task.objects.get(cohort=self.other)
+        task.status = Task.Status.COMPLETE
+        task.save(update_fields=['status'])
+        second = self.new_fellow('second', cohort=self.other)
+        sync_assignment(assignment.pk)
+        self.assertEqual(Task.objects.filter(cohort=self.other).count(), 1)
+        api = APIClient()
+        for fellow in (first, second):
+            api.force_authenticate(fellow.user)
+            self.assertEqual(api.get(f'/api/tasks/{task.pk}/').data['status'], 'complete')
+
+    def test_reactivation_and_removal_keep_recipient_tracking_consistent(self):
+        user = get_user_model().objects.create_user('inactive', is_active=False)
+        fellow = Fellow.objects.create(user=user)
+        assignment, _ = publish_bulk_assignment(audience=BulkTaskAssignment.Audience.ALL_INDIVIDUAL, title='Read this')
+        self.assertFalse(Task.objects.filter(assigned_to=fellow).exists())
+        with self.captureOnCommitCallbacks(execute=True):
+            user.is_active = True
+            user.save(update_fields=['is_active'])
+        Task.objects.get(assigned_to=fellow).delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            fellow.cohort = self.other
+            fellow.save(update_fields=['cohort'])
+        sync_assignment(assignment.pk)
+        self.assertFalse(Task.objects.filter(assigned_to=fellow).exists())
+        self.assertTrue(assignment.recipients.filter(fellow=fellow, task__isnull=True).exists())
+
+    def test_coordinator_can_track_existing_copies_without_recreating_them(self):
+        self.sign_in_coordinator()
+        peer = self.make_fellow('peer', cohort=self.cohort)
+        old = [
+            Task.objects.create(
+                title='Original task', assigned_to=fellow, cohort=self.cohort,
+                status=Task.Status.COMPLETE, source=Task.Source.UNBOUND,
+            )
+            for fellow in (self.owner, peer)
+        ]
+        url = reverse('admin:fellows_task_changelist')
+        data = {
+            'action': 'track_future_recipients', '_selected_action': [old[0].pk],
+            'confirm_future_recipients': 'Save', 'audience': BulkTaskAssignment.Audience.COHORT_INDIVIDUAL,
+            'cohort': self.cohort.pk,
+        }
+        self.assertContains(self.client.post(url, data), 'Select every existing copy')
+        data['_selected_action'].append(old[1].pk)
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        late = self.new_fellow('late', cohort=self.cohort)
+        self.assertEqual(Task.objects.count(), 3)
+        self.assertEqual(Task.objects.filter(status=Task.Status.COMPLETE).count(), 2)
+        self.assertEqual(Task.objects.get(assigned_to=late).title, 'Original task')
+        self.assertEqual(
+            set(BulkTaskAssignment.objects.get().recipients.exclude(fellow=late).values_list('task_id', flat=True)),
+            {task.pk for task in old},
+        )
+
+    def test_fellow_can_add_edit_and_remove_a_resource_and_team_peers_can_only_view(self):
+        api = APIClient()
+        api.force_authenticate(self.owner.user)
+        payload = {'title': 'Prepare notes', 'scope': 'team', 'attachment': self.attachment}
+        invalid = {**payload, 'attachment': {**self.attachment, 'url': 'http://example.org/'}}
+        self.assertEqual(api.post('/api/tasks/', invalid, format='json').status_code, 400)
+        self.assertFalse(Task.objects.exists())
+        response = api.post('/api/tasks/', payload, format='json')
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['attachment']['kind'], 'File')
+        url = f"/api/tasks/{response.data['id']}/"
+        peer = self.make_fellow('peer', cohort=self.cohort)
+        api.force_authenticate(peer.user)
+        self.assertEqual(api.get(url).data['attachment']['title'], self.attachment['title'])
+        self.assertEqual(api.patch(url, {'attachment': None}, format='json').status_code, 403)
+        api.force_authenticate(self.owner.user)
+        override = {**self.attachment, 'resource_type_override': 'website', 'resource_icon_override': 'guide'}
+        self.assertEqual(api.patch(url, {'attachment': override}, format='json').data['attachment']['kind'], 'Website')
+        self.assertIsNone(api.patch(url, {'attachment': None}, format='json').data['attachment'])
+        self.assertFalse(TaskAttachment.objects.exists())

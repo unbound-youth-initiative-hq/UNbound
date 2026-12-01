@@ -364,7 +364,7 @@
               <div class="loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading team deliverables...</div>
             </div>
 
-            {% include 'task-create-form.html' with scope='team' title_label='Team task title' placeholder='Add a team task…' task_icons=task_icons only %}
+            {% include 'task-create-form.html' with scope='team' title_label='Team task title' placeholder='Add a team task…' task_icons=task_icons attachment_form=team_attachment_form resource_preview_options=resource_preview_options only %}
           </div>
 
           <!-- SECTION 2: YOUR TASKS -->
@@ -381,7 +381,7 @@
               <div class="loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading personal tasks...</div>
             </div>
 
-            {% include 'task-create-form.html' with scope='personal' title_label='Personal task title' placeholder='Add a personal task…' task_icons=task_icons only %}
+            {% include 'task-create-form.html' with scope='personal' title_label='Personal task title' placeholder='Add a personal task…' task_icons=task_icons attachment_form=personal_attachment_form resource_preview_options=resource_preview_options only %}
           </div>
         </div>
       </section>
@@ -588,6 +588,7 @@
       <p class="task-deadline-title" id="taskDeadlineTitle"></p>
       {% include 'task-deadline-fields.html' %}
       {% include 'task-appearance-fields.html' %}
+      {% include 'task-attachment-fields.html' with attachment_form=edit_attachment_form allow_remove_attachment=True %}
       <p class="form-feedback" role="alert"></p>
       <div class="task-deadline-actions">
         <button type="button" class="btn btn-ghost">Cancel</button>
@@ -692,5 +693,6 @@
 
   <script src="{% static 'dashboard-utils.js' %}"></script>
   <script src="{% static 'dashboard.js' %}"></script>
+  <script src="{% static 'resource-preview.js' %}"></script>
 </body>
 </html>

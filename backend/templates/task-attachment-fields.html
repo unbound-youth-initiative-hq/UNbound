@@ -1,0 +1,16 @@
+<details class="task-attachment-fields" data-resource-fields{% if attachment_form.errors %} open{% endif %}>
+  <summary>Attached resource</summary>
+  <p class="help">{{ attachment_form.url.help_text }}</p>
+  <div class="task-attachment-inputs">
+    {% for field in attachment_form %}
+      <div>
+        {{ field.label_tag }} {{ field }}
+        {{ field.errors }}
+      </div>
+    {% endfor %}
+  </div>
+  {% include 'admin/fellows/resource_preview.html' with link=attachment_form.instance options=resource_preview_options only %}
+  {% if allow_remove_attachment %}
+    <button class="btn btn-ghost btn-sm" type="button" data-remove-task-attachment hidden>Remove attachment</button>
+  {% endif %}
+</details>
