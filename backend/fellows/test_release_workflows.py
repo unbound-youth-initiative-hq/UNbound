@@ -37,7 +37,9 @@ class ReleaseWorkflowTests(TestCase):
         tasks = self.client.get(reverse('admin:fellows_task_changelist'))
         self.assertContains(tasks, 'task-draft-action.js')
         self.assertContains(tasks, 'Email about overdue tasks')
-        self.assertContains(tasks, 'Email about selected tasks')
+        registrations_url = reverse('admin:fellows_task_all_registrations')
+        self.assertContains(tasks, registrations_url)
+        self.assertContains(self.client.get(registrations_url), 'Email about selected tasks')
 
     def test_dashboard_exposes_accessible_navigation_and_settings(self):
         page = self.client.get(reverse('dashboard'))

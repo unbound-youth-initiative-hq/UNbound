@@ -9,16 +9,56 @@
 {% endblock %}
 
 {% block object-tools-items %}
-  {{ block.super }}
+  {% if not is_popup %}
+    {% if grouped_tasks %}
+      <li><a href="{% url 'admin:fellows_task_all_registrations' %}">All registrations</a></li>
+      {% if perms.fellows.view_bulktaskassignment or perms.fellows.change_bulktaskassignment %}
+        <li><a href="{% url 'admin:fellows_bulktaskassignment_changelist' %}">Manage bulk assignments</a></li>
+      {% endif %}
+    {% else %}
+      <li><a href="{% url 'admin:fellows_task_changelist' %}">Back to assignments</a></li>
+    {% endif %}
+    {% if group_kind == 'bulk' and perms.fellows.change_bulktaskassignment %}
+      <li><a href="{% url 'admin:fellows_bulktaskassignment_change' group_reference %}">Manage assignment</a></li>
+    {% endif %}
+    {% if group_kind == 'poll' and perms.fellows.change_availabilityrequest %}
+      <li><a href="{% url 'admin:fellows_availabilityrequest_change' group_reference %}">Manage WhenBound poll</a></li>
+    {% endif %}
+    {% if group_kind == 'bulk' and perms.fellows.delete_bulktaskassignment and perms.fellows.delete_task %}
+      <li><a href="{% url 'admin:fellows_bulktaskassignment_delete' group_reference %}">Delete for everyone</a></li>
+    {% endif %}
+  {% endif %}
   {% if has_add_permission %}
     <li><a href="{% url 'admin:fellows_task_assign' %}" class="addlink">Assign task to fellows</a></li>
   {% endif %}
 {% endblock %}
 
 {% block result_list %}
+  {% if group_kind == 'matching' %}
+    <p>These records share a title, description, scope and due date. Review the recipients before using “Delete selected tasks”.</p>
+  {% endif %}
   {% if can_prepare_task_drafts and not is_popup %}
     <p><button type="submit" class="button" name="prepare_overdue_task_drafts" value="1"
       data-task-draft-action>Email about overdue tasks</button></p>
   {% endif %}
-  {{ block.super }}
+  {% if grouped_tasks %}
+    {% if cl.result_list %}
+    <div class="results">
+      <table id="result_list" aria-label="Task assignments">
+        <thead><tr><th scope="col">Assignment</th><th scope="col">Source</th><th scope="col">Registrations</th><th scope="col">Complete</th><th scope="col">Due date</th></tr></thead>
+        <tbody>
+          {% for group in cl.result_list %}
+          <tr>
+            <th scope="row"><a href="{% url 'admin:fellows_task_registrations' group.kind group.parent_id|default:group.first_task %}">{{ group.label }}</a></th>
+            <td>{% if group.kind == 'bulk' %}Bulk assignment #{{ group.parent_id }}{% elif group.kind == 'poll' %}WhenBound #{{ group.parent_id }}{% elif group.kind == 'matching' %}UNbound · unlinked{% else %}Self-created{% endif %}</td>
+            <td>{{ group.registrations }}</td><td>{{ group.completed }} / {{ group.registrations }}</td><td>{{ group.deadline|default:"—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  {% else %}
+    {{ block.super }}
+  {% endif %}
 {% endblock %}

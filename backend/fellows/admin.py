@@ -1,5 +1,5 @@
 from base64 import b64encode
-from uuid import UUID
+from uuid import UUID, uuid4
 
 
 from django import forms
@@ -8,13 +8,13 @@ from django.contrib import admin, messages
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Q
-from django.http import HttpResponseForbidden, HttpResponseNotAllowed
+from django.db.models import Count, Prefetch, Q
+from django.http import Http404, HttpResponseForbidden, HttpResponseNotAllowed
 from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
 from django.urls import path, reverse
 from django.utils import timezone
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 
 from .badges_engine import evaluate_and_sync_badges
 from .forms import AvailabilityRequestAdminForm, BadgeAdminForm, InviteBatchForm, SharedDriveResourceForm, TaskAttachmentForm
@@ -23,7 +23,8 @@ from .models import (
     InviteCode, AvailabilityRequest, Phase, ReminderBatch, ReminderDelivery, BulkTaskAssignment, TaskAttachment,
 )
 from .resource_appearance import RESOURCE_PREVIEW_OPTIONS
-from .task_assignments import adopt_existing_tasks, publish_bulk_assignment, sync_assignment
+from .task_assignments import active_fellows, adopt_existing_tasks, delete_bulk_assignments, publish_bulk_assignment, sync_assignment
+from .task_groups import AssignmentChangeList, registration_group
 
 
 from .reminder_content import (
@@ -163,6 +164,7 @@ class FellowBadgeInline(admin.TabularInline):
 
 
 class TaskAssignmentForm(forms.Form):
+    submission_id = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4, required=False)
     TARGET_CHOICES = [
         ("fellow", "One fellow"),
         ("cohort_team", "One cohort — shared team assignment"),
@@ -363,7 +365,7 @@ class BulkTaskAttachmentInline(TaskAttachmentInline):
 
 @admin.register(BulkTaskAssignment)
 class BulkTaskAssignmentAdmin(admin.ModelAdmin):
-    list_display = ['title', 'audience', 'cohort', 'due_date', 'assign_to_future']
+    list_display = ['title', 'id', 'audience', 'cohort', 'due_date', 'registrations', 'assign_to_future']
     list_filter = ['audience', 'assign_to_future']
     search_fields = ['title', 'description']
     readonly_fields = ['title', 'description', 'audience', 'cohort', 'due_date']
@@ -374,7 +376,21 @@ class BulkTaskAssignmentAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        return super().has_delete_permission(request, obj) and request.user.has_perm('fellows.delete_task')
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(task_count=Count('recipients__task'))
+
+    @admin.display(description='Registrations', ordering='task_count')
+    def registrations(self, obj):
+        url = reverse('admin:fellows_task_registrations', args=['bulk', obj.pk])
+        return format_html('<a href="{}">{}</a>', url, obj.task_count)
+
+    def delete_model(self, request, obj):
+        delete_bulk_assignments([obj.pk])
+
+    def delete_queryset(self, request, queryset):
+        delete_bulk_assignments(queryset.values_list('pk', flat=True))
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
@@ -387,7 +403,7 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
     form = TaskEditForm
     change_list_template = "admin/fellows/task/change_list.html"
     actions = ['prepare_selected_task_drafts', 'track_future_recipients']
-    list_display = ['title', 'assigned_to', 'scope', 'status', 'source', 'due_date', 'due_time', 'created_at']
+    list_display = ['title', 'registered_to', 'cohort', 'scope', 'status', 'source', 'due_date', 'due_time', 'created_at']
     list_filter = [OverdueTaskFilter, 'status', 'scope', 'source', 'cohort']
     search_fields = ['title', 'description', 'assigned_to__user__email', 'assigned_to__user__first_name', 'assigned_to__user__last_name']
     list_select_related = ['assigned_to__user', 'cohort']
@@ -395,6 +411,44 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
     fieldsets = [('Assignment', {'fields': ('title', 'description', 'source', 'status', ('due_date', 'due_time'))}), ('Who completes it', {'fields': ('scope', 'assigned_to', 'cohort', 'bulk_assignment_link')}), ('Appearance', {'fields': ('icon', 'color'), 'classes': ('collapse',)})]
     autocomplete_fields = ['assigned_to', 'cohort']
     inlines = [TaskAttachmentInline]
+
+    @admin.display(description='Registered fellows')
+    def registered_to(self, task):
+        if task.scope == Task.Scope.TEAM and task.cohort_id:
+            return format_html_join('', '<div>{}</div>', ((str(fellow),) for fellow in task.cohort.task_members)) or '—'
+        return task.assigned_to
+
+    def get_queryset(self, request):
+        tasks = super().get_queryset(request)
+        criteria = getattr(request, 'task_registration_filter', None)
+        if criteria is not None:
+            tasks = tasks.filter(criteria)
+        if getattr(request, 'task_registration_list', False) or '_popup' in request.GET:
+            members = active_fellows().select_related('user')
+            tasks = tasks.prefetch_related(Prefetch('cohort__fellows', queryset=members, to_attr='task_members'))
+        return tasks
+
+    def get_changelist(self, request, **kwargs):
+        if not getattr(request, 'task_registration_list', False) and '_popup' not in request.GET:
+            return AssignmentChangeList
+        return super().get_changelist(request, **kwargs)
+
+    def registrations_view(self, request, kind=None, reference=None):
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        request.task_registration_list = True
+        context = {'title': 'All task registrations'}
+        if kind:
+            if kind not in {'bulk', 'poll', 'matching', 'single'}:
+                raise Http404
+            label, request.task_registration_filter = registration_group(kind, reference)
+            context.update(title=f'{label} — registrations', group_kind=kind, group_reference=reference)
+        response = self.changelist_view(request, context)
+        # The representative row in an older group can itself be among the deleted registrations.
+        if (kind in {'matching', 'single'} and request.POST.get('action') == 'delete_selected'
+                and request.POST.get('post') and response.status_code == 302):
+            return redirect('admin:fellows_task_changelist')
+        return response
 
     def get_inlines(self, request, obj=None):
         return [] if getattr(obj, 'bulk_recipient', None) else super().get_inlines(request, obj)
@@ -410,7 +464,7 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
         recipient = getattr(obj, 'bulk_recipient', None)
         if recipient:
             url = reverse('admin:fellows_bulktaskassignment_change', args=[recipient.assignment_id])
-            return format_html('<a href="{}">Manage future recipients and shared resource</a>', url)
+            return format_html('<a href="{}">Manage bulk assignment #{}</a>', url, recipient.assignment_id)
         return None
 
     def has_track_future_permission(self, request):
@@ -449,8 +503,11 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
                 return super().changelist_view(request, extra_context)
             now = timezone.localtime()
             return self.render_task_drafts(request, overdue_tasks(tasks, now=now), now=now, overdue=True)
+        grouped = not getattr(request, 'task_registration_list', False) and '_popup' not in request.GET
+        context = {'title': 'Task assignments'} if grouped else {}
         return super().changelist_view(request, {
-            **(extra_context or {}), 'can_prepare_task_drafts': can_prepare_drafts,
+            **context, **(extra_context or {}), 'can_prepare_task_drafts': can_prepare_drafts,
+            'grouped_tasks': grouped,
         })
 
     @admin.action(permissions=['task_drafts'], description='Email about selected tasks')
@@ -472,6 +529,9 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
 
     def get_urls(self):
         custom_urls = [
+            path('registrations/', self.admin_site.admin_view(self.registrations_view), name='fellows_task_all_registrations'),
+            path('registrations/<str:kind>/<int:reference>/', self.admin_site.admin_view(self.registrations_view),
+                 name='fellows_task_registrations'),
             path(
                 "assign/",
                 self.admin_site.admin_view(self.assign_task_view),
@@ -495,15 +555,19 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
             details = {field: data[field] for field in ('title', 'description', 'due_date', 'cohort')}
             with transaction.atomic():
                 assignment = None
+                attachment = attachment_form.save(commit=False) if attachment_form.has_changed() else None
                 if mode in BulkTaskAssignment.Audience.values:
-                    assignment, created = publish_bulk_assignment(**details, audience=mode)
+                    assignment, created = publish_bulk_assignment(
+                        **details, audience=mode, submission_id=data['submission_id'], attachment=attachment,
+                    )
                 else:
                     created = Task.assign_task(**details, target_mode=mode, fellow=data["fellow"])
-                if attachment_form.has_changed() and (assignment or created):
-                    attachment = attachment_form.save(commit=False)
-                    attachment.assignment = assignment
-                    attachment.task = None if assignment else created[0]
-                    attachment.save()
+                    if attachment and created:
+                        attachment.task = created[0]
+                        attachment.save()
+            if assignment and created is None:
+                self.message_user(request, 'This form was already submitted. Open a new form to create another assignment.')
+                return redirect('admin:fellows_task_changelist')
             if assignment or created:
                 future = ' New eligible recipients will receive it automatically.' if assignment else ''
                 self.message_user(
