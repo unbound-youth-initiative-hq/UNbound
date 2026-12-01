@@ -17,13 +17,19 @@ from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from .badges_engine import evaluate_and_sync_badges
-from .forms import AvailabilityRequestAdminForm, BadgeAdminForm, InviteBatchForm, SharedDriveResourceForm, TaskAttachmentForm
+from .forms import (
+    AvailabilityRequestAdminForm, BadgeAdminForm, InviteBatchForm, SharedDriveResourceForm, TaskAttachmentForm,
+    TaskIconField,
+)
 from .models import (
     Chapter, Cohort, CohortDriveLink, ConfirmedMeeting, SharedDriveResource, SDG, Fellow, Task, MeetingAvailability, Badge, FellowBadge,
     InviteCode, AvailabilityRequest, Phase, ReminderBatch, ReminderDelivery, BulkTaskAssignment, TaskAttachment,
 )
 from .resource_appearance import RESOURCE_PREVIEW_OPTIONS
-from .task_assignments import active_fellows, adopt_existing_tasks, delete_bulk_assignments, publish_bulk_assignment, sync_assignment
+from .task_assignments import (
+    BULK_TASK_EDIT_FIELDS, active_fellows, adopt_existing_tasks, delete_bulk_assignments, publish_bulk_assignment,
+    sync_assignment, update_assignment_tasks,
+)
 from .task_groups import AssignmentChangeList, registration_group
 
 
@@ -181,6 +187,7 @@ class TaskAssignmentForm(forms.Form):
         widget=forms.DateInput(attrs={"type": "date"}),
         help_text="Optional due date.",
     )
+    icon = TaskIconField()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -314,9 +321,16 @@ class FellowAdmin(admin.ModelAdmin):
 
 
 class TaskEditForm(forms.ModelForm):
+    icon = TaskIconField()
+
     class Meta:
         model = Task
         fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'icon' in self.fields:
+            self.fields['icon'].set_current_value(self.instance.icon, team=self.instance.scope == Task.Scope.TEAM)
 
     def clean(self):
         values = super().clean()
@@ -363,13 +377,35 @@ class BulkTaskAttachmentInline(TaskAttachmentInline):
     fk_name = 'assignment'
 
 
+class BulkTaskEditForm(forms.ModelForm):
+    icon = TaskIconField()
+
+    class Meta:
+        model = BulkTaskAssignment
+        fields = [*BULK_TASK_EDIT_FIELDS, 'assign_to_future']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'icon' in self.fields:
+            self.fields['icon'].set_current_value(
+                self.instance.icon, team=self.instance.audience == BulkTaskAssignment.Audience.ALL_TEAM,
+            )
+
+
 @admin.register(BulkTaskAssignment)
 class BulkTaskAssignmentAdmin(admin.ModelAdmin):
+    form = BulkTaskEditForm
     list_display = ['title', 'id', 'audience', 'cohort', 'due_date', 'registrations', 'assign_to_future']
     list_filter = ['audience', 'assign_to_future']
     search_fields = ['title', 'description']
-    readonly_fields = ['title', 'description', 'audience', 'cohort', 'due_date']
-    fields = [*readonly_fields, 'assign_to_future']
+    readonly_fields = ['audience', 'cohort']
+    fieldsets = [
+        ('Assignment', {
+            'fields': BULK_TASK_EDIT_FIELDS,
+            'description': 'Changes here apply to all current and future registrations. Each recipient keeps their completion status.',
+        }),
+        ('Recipients', {'fields': ('audience', 'cohort', 'assign_to_future')}),
+    ]
     inlines = [BulkTaskAttachmentInline]
 
     def has_add_permission(self, request):
@@ -378,8 +414,18 @@ class BulkTaskAssignmentAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return super().has_delete_permission(request, obj) and request.user.has_perm('fellows.delete_task')
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if not request.user.has_perm('fellows.change_task'):
+            return [*fields, *BULK_TASK_EDIT_FIELDS]
+        return fields
+
     def get_queryset(self, request):
-        return super().get_queryset(request).annotate(task_count=Count('recipients__task'))
+        queryset = super().get_queryset(request)
+        if request.method == 'POST' and getattr(request.resolver_match, 'url_name', '') == 'fellows_bulktaskassignment_change':
+            # The change form holds this lock until the assignment, copies, and attachment all save.
+            return queryset.select_for_update()
+        return queryset.annotate(task_count=Count('recipients__task'))
 
     @admin.display(description='Registrations', ordering='task_count')
     def registrations(self, obj):
@@ -394,6 +440,7 @@ class BulkTaskAssignmentAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
+        update_assignment_tasks(obj, form.changed_data)
         if 'assign_to_future' in form.changed_data and obj.assign_to_future:
             transaction.on_commit(lambda: sync_assignment(obj.pk), robust=True)
 
@@ -420,6 +467,8 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
 
     def get_queryset(self, request):
         tasks = super().get_queryset(request)
+        if request.method == 'POST' and getattr(request.resolver_match, 'url_name', '') == 'fellows_task_change':
+            tasks = tasks.select_for_update()
         criteria = getattr(request, 'task_registration_filter', None)
         if criteria is not None:
             tasks = tasks.filter(criteria)
@@ -456,15 +505,20 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
         if getattr(obj, 'bulk_recipient', None):
-            return [*fields, 'scope', 'assigned_to', 'cohort', 'source']
+            return [*fields, *BULK_TASK_EDIT_FIELDS, 'scope', 'assigned_to', 'cohort', 'source']
+        if obj and obj.availability_request_id:
+            return [*fields, *BULK_TASK_EDIT_FIELDS]
         return fields
 
-    @admin.display(description='Bulk assignment')
+    @admin.display(description='Parent assignment')
     def bulk_assignment_link(self, obj):
         recipient = getattr(obj, 'bulk_recipient', None)
         if recipient:
             url = reverse('admin:fellows_bulktaskassignment_change', args=[recipient.assignment_id])
             return format_html('<a href="{}">Manage bulk assignment #{}</a>', url, recipient.assignment_id)
+        if obj and obj.availability_request_id:
+            url = reverse('admin:fellows_availabilityrequest_change', args=[obj.availability_request_id])
+            return format_html('<a href="{}">Manage WhenBound poll</a>', url)
         return None
 
     def has_track_future_permission(self, request):
@@ -552,7 +606,7 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
         if form.is_bound and form.is_valid() and attachment_form.is_valid():
             data = form.cleaned_data
             mode = data["target_mode"]
-            details = {field: data[field] for field in ('title', 'description', 'due_date', 'cohort')}
+            details = {field: data[field] for field in (*BULK_TASK_EDIT_FIELDS, 'cohort')}
             with transaction.atomic():
                 assignment = None
                 attachment = attachment_form.save(commit=False) if attachment_form.has_changed() else None
@@ -586,7 +640,7 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
             **self.admin_site.each_context(request),
             "title": "Assign a task",
             "opts": self.model._meta,
-            "media": self.media,
+            "media": self.media + form.media,
             "attachment_form": attachment_form,
             "resource_preview_options": RESOURCE_PREVIEW_OPTIONS,
             "form": form,

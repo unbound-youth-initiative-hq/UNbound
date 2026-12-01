@@ -7,7 +7,28 @@ from django.core import signing
 from django.db.models import Count, Max
 from PIL import Image, UnidentifiedImageError
 
+from .artwork import TASK_ICONS
 from .models import AvailabilityRequest, Badge, Cohort, CohortDriveLink, SharedDriveResource, TaskAttachment
+
+
+class TaskIconSelect(forms.Select):
+    class Media:
+        css = {'all': ('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css',)}
+        js = ('admin-task-icon.js',)
+
+    def __init__(self):
+        super().__init__(attrs={'data-task-icon': ''})
+
+
+class TaskIconField(forms.ChoiceField):
+    def __init__(self):
+        super().__init__(choices=[('', 'Automatic'), *TASK_ICONS], required=False, widget=TaskIconSelect())
+
+    def set_current_value(self, value, *, team):
+        if value and value not in dict(TASK_ICONS):
+            # Keep existing artwork available when editing older records.
+            self.choices = [*self.choices, (value, 'Current icon (legacy)')]
+        self.widget.attrs['data-default-icon'] = 'fa-pen-to-square' if team else 'fa-check'
 
 
 class InviteBatchForm(forms.Form):

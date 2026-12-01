@@ -78,6 +78,7 @@ class BulkTasksAndAttachmentsTests(TestCase):
         self.assertContains(self.client.get(edit_url), 'Fellow dashboard preview')
         attachment = assignment.attachment
         edit_data = {
+            'title': assignment.title, 'assign_to_future': 'on',
             'attachment-TOTAL_FORMS': '1', 'attachment-INITIAL_FORMS': '1',
             'attachment-0-id': attachment.pk, 'attachment-0-title': attachment.title,
             'attachment-0-url': attachment.url, 'attachment-0-resource_type_override': 'website',
@@ -90,6 +91,75 @@ class BulkTasksAndAttachmentsTests(TestCase):
         self.assertEqual(attachment.kind, 'Website')
         api.force_authenticate(late.user)
         self.assertIsNone(api.get(f'/api/tasks/{task.pk}/').data['attachment'])
+
+    def test_coordinator_can_choose_an_icon_and_edit_a_single_assignment(self):
+        self.sign_in_coordinator()
+        create_url = reverse('admin:fellows_task_assign')
+        self.assertContains(self.client.get(create_url), 'admin-task-icon.js')
+        data = {'title': 'Read the guide', 'target_mode': 'fellow', 'fellow': self.owner.pk}
+        self.assertContains(self.client.post(create_url, {**data, 'icon': 'fa-unknown'}), 'Select a valid choice.')
+        self.assertFalse(Task.objects.exists())
+        self.assertEqual(self.client.post(create_url, {**data, 'icon': 'fa-book'}).status_code, 302)
+        task = Task.objects.get(assigned_to=self.owner)
+        self.assertEqual(task.icon, 'fa-book')
+
+        url = reverse('admin:fellows_task_change', args=[task.pk])
+        self.assertContains(self.client.get(url), '<option value="fa-book" selected>Reading</option>', html=True)
+        new_details = {
+            'title': 'Discuss the guide', 'description': 'Bring one idea.', 'due_date': '2026-12-10', 'icon': 'fa-lightbulb',
+            'source': Task.Source.UNBOUND, 'scope': Task.Scope.PERSONAL, 'status': Task.Status.IN_PROGRESS,
+            'assigned_to': self.owner.pk, 'cohort': self.cohort.pk, 'attachment-TOTAL_FORMS': '0',
+            'attachment-INITIAL_FORMS': '0', '_save': 'Save',
+        }
+        self.assertEqual(self.client.post(url, new_details).status_code, 302)
+        task.refresh_from_db()
+        self.assertEqual((task.title, task.description, task.due_date, task.icon),
+                         ('Discuss the guide', 'Bring one idea.', date(2026, 12, 10), 'fa-lightbulb'))
+
+    def test_bulk_edit_updates_existing_and_new_recipients_without_resetting_progress(self):
+        self.sign_in_coordinator()
+        peer = self.make_fellow('peer', cohort=self.cohort)
+        self.make_fellow('elsewhere', cohort=self.other)
+        data = {
+            'title': 'Read this', 'target_mode': BulkTaskAssignment.Audience.COHORT_INDIVIDUAL,
+            'cohort': self.cohort.pk, 'icon': 'fa-book',
+        }
+        self.assertEqual(self.client.post(reverse('admin:fellows_task_assign'), data).status_code, 302)
+        assignment = BulkTaskAssignment.objects.get()
+        self.assertCountEqual(Task.objects.values_list('assigned_to_id', 'icon'),
+                              [(self.owner.pk, 'fa-book'), (peer.pk, 'fa-book')])
+        completed = Task.objects.get(assigned_to=self.owner)
+        completed.status = Task.Status.COMPLETE
+        completed.save(update_fields=['status'])
+        unrelated = Task.objects.create(title=assignment.title, assigned_to=peer)
+
+        url = reverse('admin:fellows_bulktaskassignment_change', args=[assignment.pk])
+        details = {'title': 'Launch prep', 'description': 'Read chapter two.', 'icon': 'fa-rocket', 'due_date': '2026-12-10'}
+        edit_data = {
+            **details, 'assign_to_future': 'on', 'attachment-TOTAL_FORMS': '0', 'attachment-INITIAL_FORMS': '0',
+            '_save': 'Save',
+        }
+        self.assertEqual(self.client.post(url, edit_data).status_code, 302)
+        late = self.new_fellow('late', cohort=self.cohort)
+        registrations = Task.objects.filter(bulk_recipient__assignment=assignment)
+        self.assertCountEqual(registrations.values_list('assigned_to_id', 'status'), [
+            (self.owner.pk, Task.Status.COMPLETE), (peer.pk, Task.Status.PENDING), (late.pk, Task.Status.PENDING),
+        ])
+        expected = {**details, 'due_date': date(2026, 12, 10)}
+        self.assertEqual(registrations.filter(**expected).count(), 3)
+        self.assertTrue(BulkTaskAssignment.objects.filter(pk=assignment.pk, **expected).exists())
+        unrelated.refresh_from_db()
+        self.assertEqual(unrelated.title, 'Read this')
+
+        registration_url = reverse('admin:fellows_task_change', args=[completed.pk])
+        page = self.client.get(registration_url)
+        self.assertContains(page, url)
+        self.assertNotContains(page, 'name="icon"')
+        self.assertEqual(self.client.post(registration_url, {
+            'title': 'Attempted override', 'icon': 'fa-star', 'status': Task.Status.COMPLETE, '_save': 'Save',
+        }).status_code, 302)
+        completed.refresh_from_db()
+        self.assertEqual((completed.title, completed.icon), ('Launch prep', 'fa-rocket'))
 
     def test_team_assignment_creates_one_shared_task_when_a_cohort_gets_its_first_fellow(self):
         assignment, [initial] = publish_bulk_assignment(audience=BulkTaskAssignment.Audience.ALL_TEAM, title='Team work')
