@@ -15,6 +15,7 @@
     <p id="fellow-target-row">{{ form.fellow.errors }}{{ form.fellow.label_tag }} {{ form.fellow }}</p>
     <p id="cohort-target-row">{{ form.cohort.errors }}{{ form.cohort.label_tag }} {{ form.cohort }}</p>
     {{ form.due_date.errors }}<p>{{ form.due_date.label_tag }} {{ form.due_date }}<br>{{ form.due_date.help_text }}</p>
+    {{ form.icon.errors }}<p>{{ form.icon.label_tag }} {{ form.icon }}</p>
     <p id="assignment-audience" role="status"></p>
     {% include 'task-attachment-fields.html' %}
     <div class="submit-row">

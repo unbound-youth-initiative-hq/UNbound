@@ -19,7 +19,7 @@
       <li><a href="{% url 'admin:fellows_task_changelist' %}">Back to assignments</a></li>
     {% endif %}
     {% if group_kind == 'bulk' and perms.fellows.change_bulktaskassignment %}
-      <li><a href="{% url 'admin:fellows_bulktaskassignment_change' group_reference %}">Manage assignment</a></li>
+      <li><a href="{% url 'admin:fellows_bulktaskassignment_change' group_reference %}">Edit assignment</a></li>
     {% endif %}
     {% if group_kind == 'poll' and perms.fellows.change_availabilityrequest %}
       <li><a href="{% url 'admin:fellows_availabilityrequest_change' group_reference %}">Manage WhenBound poll</a></li>

@@ -1,12 +1,36 @@
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
 
 from .models import BulkTaskAssignment, BulkTaskRecipient, Cohort, Fellow, Task
 
 
+BULK_TASK_EDIT_FIELDS = ('title', 'description', 'due_date', 'icon')
+
+
 def active_fellows():
     return Fellow.objects.filter(role=Fellow.Role.FELLOW, user__is_active=True)
+
+
+def assignment_task_fields(assignment):
+    return {
+        'title': assignment.title,
+        'description': assignment.description,
+        'due_date': assignment.due_date,
+        'icon': assignment.icon or (
+            'fa-pen-to-square' if assignment.audience == BulkTaskAssignment.Audience.ALL_TEAM else 'fa-check'
+        ),
+    }
+
+
+def update_assignment_tasks(assignment, changed_fields):
+    values = {
+        field: value for field, value in assignment_task_fields(assignment).items()
+        if field in changed_fields
+    }
+    if values:
+        Task.objects.filter(bulk_recipient__assignment=assignment).update(**values, updated_at=timezone.now())
 
 
 @transaction.atomic
@@ -18,8 +42,7 @@ def assign_recipient(assignment, *, fellow=None, cohort_id=None):
         return None
     team = fellow is None
     recipient.task = Task.objects.create(
-        title=assignment.title, description=assignment.description, due_date=assignment.due_date,
-        icon=assignment.icon or ('fa-pen-to-square' if team else 'fa-check'),
+        **assignment_task_fields(assignment),
         color=assignment.color or ('#00B4D8' if team else '#e0a009'),
         source=Task.Source.UNBOUND, scope=Task.Scope.TEAM if team else Task.Scope.PERSONAL,
         assigned_to=fellow, cohort_id=cohort_id if team else fellow.cohort_id,
