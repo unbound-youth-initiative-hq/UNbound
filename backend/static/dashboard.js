@@ -23,7 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
     notice.addEventListener('focusout', schedule);
     schedule();
   });
-  const { escapeHtml, safeUrl, safeColor, safeIcon, taskIconForeground, percentage, recordId, readJsonResponse, taskCardsMarkup, phaseRoadmapMarkup, formatTaskTime, adjacentAvailabilitySlot, availabilityDateBands } = window.UNboundUI;
+  const { escapeHtml, safeUrl, safeColor, safeIcon, taskIconForeground, percentage, recordId, readJsonResponse, taskCardsMarkup, badgeLinkMarkup, phaseRoadmapMarkup, formatTaskTime, adjacentAvailabilitySlot, availabilityDateBands } = window.UNboundUI;
 
   /* The portal's CSRF secret belongs to its session, independently of Admin. */
   const csrftoken = document.querySelector('meta[name="csrf-token"]')?.content || '';
@@ -158,7 +158,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /* ---------- Navigation / View Switcher ---------- */
-  window.showView = function (name, moveFocus = true) {
+  window.showView = function (name, moveFocus = true, relatedTaskId = null) {
     if (!googleIntegrationsEnabled && name === 'calendar') name = 'overview';
     const next = document.getElementById('view-' + name);
     if (!next) return;
@@ -189,7 +189,7 @@ document.addEventListener('DOMContentLoaded', () => {
       loadPersonalFiles();
       loadSharedFiles();
     } else if (name === 'tasks') {
-      loadTasks();
+      loadTasks(relatedTaskId);
     } else if (name === 'calendar') {
       if (googleIntegrationsEnabled) loadCalendar('calendarEvents');
     } else if (name === 'meetings') {
@@ -602,12 +602,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
   /* ---------- Tasks Controller ---------- */
   let showCompletedTasks = false;
+  let taskLoadVersion = 0;
 
-  window.loadTasks = function () {
+  function setShowCompletedTasks(show) {
+    showCompletedTasks = show;
+    document.getElementById('lblToggleTasks').textContent = show ? 'Show Open Tasks' : 'View Completed Tasks';
+  }
+
+  window.loadTasks = function (relatedTaskId = null) {
+    const version = ++taskLoadVersion;
     const teamTasksList = document.getElementById('teamTasksList');
     const personalTasksList = document.getElementById('personalTasksList');
     const teamPill = document.getElementById('teamTaskCountPill');
     const personalPill = document.getElementById('personalTaskCountPill');
+    const linkStatus = document.getElementById('relatedTaskStatus');
+    linkStatus.hidden = true;
+    linkStatus.textContent = '';
 
     if (teamTasksList) teamTasksList.innerHTML = `<div class="loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading team tasks...</div>`;
     if (personalTasksList) personalTasksList.innerHTML = `<div class="loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading personal tasks...</div>`;
@@ -615,7 +625,15 @@ document.addEventListener('DOMContentLoaded', () => {
     fetch('/api/tasks/')
       .then(readJsonResponse)
       .then(data => {
+        if (version !== taskLoadVersion) return;
         const tasks = Array.isArray(data) ? data : (data.results || []);
+        const relatedTask = relatedTaskId && tasks.find(task => recordId(task.id) === relatedTaskId);
+        if (relatedTask) {
+          setShowCompletedTasks(relatedTask.status === 'complete');
+        } else if (relatedTaskId) {
+          linkStatus.hidden = false;
+          linkStatus.textContent = 'This task is no longer available.';
+        }
 
         const filteredTasks = tasks.filter(t => showCompletedTasks ? (t.status === 'complete') : (t.status !== 'complete'));
         const teamTasks = filteredTasks.filter(t => t.scope === 'team');
@@ -629,8 +647,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         renderTaskCardsGroup(teamTasksList, teamTasks, 'No team tasks match this filter.');
         renderTaskCardsGroup(personalTasksList, personalTasks, 'No personal tasks match this filter.');
+        if (relatedTask && document.getElementById('view-tasks').classList.contains('active')) {
+          const card = document.getElementById(`task-${relatedTaskId}`);
+          card?.focus({ preventScroll: true });
+          card?.scrollIntoView({ block: 'center' });
+        }
       })
       .catch(() => {
+        if (version !== taskLoadVersion) return;
         if (teamTasksList) teamTasksList.innerHTML = `<div class="error-state">Error loading team tasks.</div>`;
         if (personalTasksList) personalTasksList.innerHTML = `<div class="error-state">Error loading personal tasks.</div>`;
       });
@@ -837,8 +861,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnToggleComp = document.getElementById('btnToggleCompletedTasks');
   if (btnToggleComp) {
     btnToggleComp.addEventListener('click', () => {
-      showCompletedTasks = !showCompletedTasks;
-      document.getElementById('lblToggleTasks').textContent = showCompletedTasks ? 'Show Open Tasks' : 'View Completed Tasks';
+      setShowCompletedTasks(!showCompletedTasks);
       loadTasks();
     });
   }
@@ -1850,6 +1873,14 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /* ---------- Milestones & Achievements Controller ---------- */
+  document.getElementById('badgesGrid')?.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const taskId = recordId(event.target.closest('a[data-related-task]')?.dataset.relatedTask);
+    if (!taskId) return;
+    event.preventDefault();
+    showView('tasks', true, taskId);
+  });
+
   function loadBadges() {
     const gridEl = document.getElementById('badgesGrid');
     if (!gridEl) return;
@@ -1884,64 +1915,44 @@ document.addEventListener('DOMContentLoaded', () => {
 
           gridEl.innerHTML = data.badges.map(b => {
             let iconMarkup = `<i class="fa-solid ${safeIcon(b.icon_class)}"></i>`;
-            if (b.has_custom_icon && recordId(b.id)) {
-              iconMarkup = `<img src="/dashboard/badges/${b.id}/icon.png" alt="">`;
+            const badgeId = recordId(b.id);
+            if (b.has_custom_icon && badgeId) {
+              iconMarkup = `<img src="/dashboard/badges/${badgeId}/icon.png" alt="">`;
             } else if (/^[a-z-]+$/.test(b.artwork || '')) {
               iconMarkup = `<span class="badge-art badge-art-${b.artwork}" aria-hidden="true"></span>`;
             }
+            let statusMarkup;
             if (b.earned) {
-              return `
-                <div class="badge-card earned">
-                  <div class="badge-icon-rail">
-                    <div class="badge-icon-circle" style="background-color: ${safeColor(b.color)};">
-                      ${iconMarkup}
-                    </div>
-                  </div>
-                  <div class="badge-copy">
-                    <div class="badge-title">${escapeHtml(b.name)}</div>
-                    <div class="badge-desc">${escapeHtml(b.description)}</div>
-                  </div>
-                  <div class="badge-progress-column"><div class="badge-status-pill earned"><i class="fa-solid fa-check"></i> EARNED</div></div>
-                </div>
-              `;
+              statusMarkup = '<div class="badge-status-pill earned"><i class="fa-solid fa-check"></i> EARNED</div>';
             } else if (b.progress > 0) {
-              return `
-                <div class="badge-card unearned">
-                  <div class="badge-icon-rail">
-                    <div class="badge-icon-circle">
-                      ${iconMarkup}
-                    </div>
+              const progress = percentage(b.progress);
+              statusMarkup = `
+                <div class="badge-progress-wrap">
+                  <div class="badge-progress-bar">
+                    <div class="badge-progress-fill" style="width: ${progress}%;"></div>
                   </div>
-                  <div class="badge-copy">
-                    <div class="badge-title">${escapeHtml(b.name)}</div>
-                    <div class="badge-desc">${escapeHtml(b.description)}</div>
-                  </div>
-                  <div class="badge-progress-column">
-                    <div class="badge-progress-wrap">
-                      <div class="badge-progress-bar">
-                        <div class="badge-progress-fill" style="width: ${percentage(b.progress)}%;"></div>
-                      </div>
-                      <div class="badge-progress-text">${percentage(b.progress)}% COMPLETE</div>
-                    </div>
-                  </div>
+                  <div class="badge-progress-text">${progress}% COMPLETE</div>
                 </div>
               `;
             } else {
-              return `
-                <div class="badge-card unearned">
-                  <div class="badge-icon-rail">
-                    <div class="badge-icon-circle">
-                      ${iconMarkup}
-                    </div>
-                  </div>
-                  <div class="badge-copy">
-                    <div class="badge-title">${escapeHtml(b.name)}</div>
-                    <div class="badge-desc">${escapeHtml(b.description)}</div>
-                  </div>
-                  <div class="badge-progress-column"><div class="badge-status-pill locked"><i class="fa-solid fa-lock"></i> LOCKED</div></div>
-                </div>
-              `;
+              statusMarkup = '<div class="badge-status-pill locked"><i class="fa-solid fa-lock"></i> LOCKED</div>';
             }
+            const iconStyle = b.earned ? ` style="background-color: ${safeColor(b.color)};"` : '';
+            return `
+              <div class="badge-card ${b.earned ? 'earned' : 'unearned'}">
+                <div class="badge-icon-rail">
+                  <div class="badge-icon-circle"${iconStyle}>
+                    ${iconMarkup}
+                  </div>
+                </div>
+                <div class="badge-copy">
+                  <div class="badge-title">${escapeHtml(b.name)}</div>
+                  ${b.description ? `<div class="badge-desc">${escapeHtml(b.description)}</div>` : ''}
+                  ${badgeLinkMarkup(b)}
+                </div>
+                <div class="badge-progress-column">${statusMarkup}</div>
+              </div>
+            `;
           }).join('');
         } else {
           gridEl.innerHTML = `<div class="error-state">Unable to load milestones.</div>`;
@@ -1953,7 +1964,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* Initial Load on Page Startup */
-  if (document.getElementById('view-drive')?.classList.contains('active')) {
+  const relatedTaskId = recordId(new URLSearchParams(window.location.search).get('task'));
+  if (relatedTaskId) {
+    window.showView('tasks', false, relatedTaskId);
+  } else if (document.getElementById('view-drive')?.classList.contains('active')) {
     window.showView('drive', false);
   } else {
     refreshWorkspace();
