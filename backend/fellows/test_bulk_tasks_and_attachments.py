@@ -1,13 +1,15 @@
 from datetime import date
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from .models import BulkTaskAssignment, Cohort, Fellow, Task, TaskAttachment
+from .admin import TaskAdmin
+from .models import AvailabilityRequest, BulkTaskAssignment, Cohort, Fellow, Task, TaskAttachment
 from .task_assignments import publish_bulk_assignment, sync_assignment
 
 
@@ -168,3 +170,116 @@ class BulkTasksAndAttachmentsTests(TestCase):
         self.assertEqual(api.patch(url, {'attachment': override}, format='json').data['attachment']['kind'], 'Website')
         self.assertIsNone(api.patch(url, {'attachment': None}, format='json').data['attachment'])
         self.assertFalse(TaskAttachment.objects.exists())
+
+    def test_grouped_assignments_page_drills_into_registrations_and_deletes_only_its_batch(self):
+        self.sign_in_coordinator()
+        peer = self.make_fellow('peer', cohort=self.cohort)
+        details = {'audience': BulkTaskAssignment.Audience.ALL_INDIVIDUAL, 'title': 'Expectations Form'}
+        first, copies = publish_bulk_assignment(**details)
+        second, others = publish_bulk_assignment(**details)
+        TaskAttachment.objects.create(assignment=first, **self.attachment)
+        first_copy = copies[0]
+        first_copy.status = Task.Status.COMPLETE
+        first_copy.save(update_fields=['status'])
+        index = reverse('admin:fellows_task_changelist')
+        with patch.object(TaskAdmin, 'list_per_page', 1):
+            listing = self.client.get(index)
+            self.assertEqual(listing.context['cl'].result_count, 2)
+            second_page = self.client.get(index, {'p': 2})
+            group, = second_page.context['cl'].result_list
+            self.assertEqual((group['parent_id'], group['registrations'], group['completed']), (first.pk, 2, 1))
+        detail = reverse('admin:fellows_task_registrations', args=['bulk', first.pk])
+        self.assertContains(second_page, detail)
+        response = self.client.get(detail)
+        self.assertEqual({t.pk for t in response.context['cl'].result_list}, {t.pk for t in copies})
+        for fellow in (self.owner, peer):
+            self.assertContains(response, str(fellow))
+        delete = reverse('admin:fellows_bulktaskassignment_delete', args=[first.pk])
+        self.assertContains(response, delete)
+        confirm = self.client.get(delete)
+        self.assertEqual(dict(confirm.context['model_count'])['tasks'], 2)
+        self.assertTrue(Task.objects.filter(pk=first_copy.pk).exists())
+        self.assertEqual(self.client.post(delete, {'post': 'yes'}).status_code, 302)
+        self.assertFalse(BulkTaskAssignment.objects.filter(pk=first.pk).exists())
+        self.assertFalse(Task.objects.filter(pk__in=[t.pk for t in copies]).exists())
+        self.assertFalse(TaskAttachment.objects.exists())
+        late = self.new_fellow('late')
+        self.assertEqual(list(Task.objects.filter(assigned_to=late).values_list(
+            'bulk_recipient__assignment_id', flat=True)), [second.pk])
+        self.assertTrue(all(Task.objects.filter(pk=t.pk).exists() for t in others))
+
+    def test_unlinked_groups_can_be_reviewed_and_self_created_and_poll_tasks_stay_separate(self):
+        self.sign_in_coordinator()
+        peer = self.make_fellow('peer', cohort=self.cohort)
+        details = {'title': 'Same title', 'source': Task.Source.UNBOUND}
+        old = [Task.objects.create(assigned_to=fellow, **details) for fellow in (self.owner, peer, self.owner)]
+        different = Task.objects.create(assigned_to=self.owner, description='Other work', **details)
+        independent = [Task.objects.create(title='Same title', assigned_to=fellow) for fellow in (self.owner, peer)]
+        poll = AvailabilityRequest.objects.create(title='Poll', start_date=self.cohort.start_date,
+                                                 end_date=self.cohort.end_date)
+        poll.create_tasks_for_fellows()
+        index = reverse('admin:fellows_task_changelist')
+        groups = self.client.get(index).context['cl'].result_list
+        self.assertCountEqual([(group['kind'], group['registrations']) for group in groups],
+                              [('matching', 3), ('matching', 1), ('single', 1), ('single', 1), ('poll', 2)])
+        detail = reverse('admin:fellows_task_registrations', args=['matching', old[0].pk])
+        response = self.client.get(detail)
+        self.assertEqual({t.pk for t in response.context['cl'].result_list}, {t.pk for t in old})
+        data = {'action': 'delete_selected', '_selected_action': [t.pk for t in old], 'index': '0'}
+        self.assertEqual(dict(self.client.post(detail, data).context['model_count'])['tasks'], 3)
+        self.assertRedirects(self.client.post(detail, {**data, 'post': 'yes'}), index)
+        self.assertEqual(Task.objects.filter(pk__in=[different.pk, *(t.pk for t in independent)]).count(), 3)
+        self.assertEqual(poll.tasks.count(), 2)
+
+    def test_team_registrations_show_shared_status_and_members(self):
+        self.sign_in_coordinator()
+        peer = self.make_fellow('peer', cohort=self.cohort)
+        assignment, [task] = publish_bulk_assignment(title='Team work', audience=BulkTaskAssignment.Audience.ALL_TEAM)
+        page = self.client.get(reverse('admin:fellows_task_registrations', args=['bulk', assignment.pk]))
+        self.assertContains(page, str(peer))
+        self.assertContains(page, str(self.owner))
+        self.assertContains(page, task.get_status_display())
+        self.assertEqual(page.context['cl'].result_count, 1)
+
+    def test_bulk_delete_requires_both_permissions_and_handles_selected_batches(self):
+        self.sign_in_coordinator()
+        assignment, [task] = publish_bulk_assignment(title='Work', audience=BulkTaskAssignment.Audience.ALL_INDIVIDUAL)
+        group = Group.objects.get(name='UNbound coordinators')
+        permission = Permission.objects.get(codename='delete_task')
+        group.permissions.remove(permission)
+        delete = reverse('admin:fellows_bulktaskassignment_delete', args=[assignment.pk])
+        self.assertEqual(self.client.post(delete, {'post': 'yes'}).status_code, 403)
+        self.assertTrue(Task.objects.filter(pk=task.pk).exists())
+        group.permissions.add(permission)
+        listing = reverse('admin:fellows_bulktaskassignment_changelist')
+        self.assertEqual(self.client.post(listing, {
+            'action': 'delete_selected', '_selected_action': [assignment.pk], 'post': 'yes',
+        }).status_code, 302)
+        self.assertFalse(Task.objects.exists())
+
+    def test_repeated_bulk_form_submission_creates_one_batch_and_attachment(self):
+        self.sign_in_coordinator()
+        url = reverse('admin:fellows_task_assign')
+        page = self.client.get(url)
+        token = page.context['form']['submission_id'].value()
+        data = {
+            'submission_id': token, 'target_mode': BulkTaskAssignment.Audience.ALL_INDIVIDUAL, 'title': 'Form',
+            'attachment-title': self.attachment['title'], 'attachment-url': self.attachment['url'],
+        }
+        for _ in range(2):
+            self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertEqual((BulkTaskAssignment.objects.count(), Task.objects.count(), TaskAttachment.objects.count()),
+                         (1, 1, 1))
+
+    def test_removing_a_cohort_cascades_through_its_bulk_assignment(self):
+        self.sign_in_coordinator()
+        assignment, [copy] = publish_bulk_assignment(
+            title='Cohort work', audience=BulkTaskAssignment.Audience.COHORT_INDIVIDUAL, cohort=self.cohort,
+        )
+        personal = Task.objects.create(assigned_to=self.owner, cohort=self.cohort, title='My own notes')
+        url = reverse('admin:fellows_cohort_delete', args=[self.cohort.pk])
+        self.assertEqual(dict(self.client.get(url).context['model_count'])['tasks'], 1)
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 302)
+        self.assertFalse(BulkTaskAssignment.objects.filter(pk=assignment.pk).exists())
+        self.assertFalse(Task.objects.filter(pk=copy.pk).exists())
+        self.assertTrue(Task.objects.filter(pk=personal.pk).exists())

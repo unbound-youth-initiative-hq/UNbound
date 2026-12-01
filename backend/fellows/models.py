@@ -345,6 +345,7 @@ class BulkTaskAssignment(models.Model):
     assign_to_future = models.BooleanField(
         default=True, help_text='Clear this to stop assigning to new recipients. Existing tasks stay assigned.',
     )
+    submission_id = models.UUIDField(null=True, unique=True, editable=False)
 
     class Meta:
         constraints = [
@@ -508,8 +509,16 @@ class Task(models.Model):
         ]
 
 
+def delete_assignment_and_recipient_tasks(collector, field, recipients, using):
+    """Include recipient-owned tasks in Django's deletion preview and cascade."""
+    # The nullable receipt -> task link allows an individual removal to survive later enrollment.
+    tasks = Task.objects.using(using).filter(pk__in=recipients.values_list('task_id', flat=True))
+    collector.collect(tasks, source=field.remote_field.model, fail_on_restricted=False)
+    models.CASCADE(collector, field, recipients, using)
+
+
 class BulkTaskRecipient(models.Model):
-    assignment = models.ForeignKey(BulkTaskAssignment, on_delete=models.CASCADE, related_name='recipients')
+    assignment = models.ForeignKey(BulkTaskAssignment, on_delete=delete_assignment_and_recipient_tasks, related_name='recipients')
     fellow = models.ForeignKey(Fellow, on_delete=models.CASCADE, null=True, blank=True)
     cohort = models.ForeignKey(Cohort, on_delete=models.CASCADE, null=True, blank=True)
     # Keep the recipient if staff removes their task, so it stays removed.

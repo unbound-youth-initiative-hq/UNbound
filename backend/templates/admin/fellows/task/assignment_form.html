@@ -7,6 +7,7 @@
   <p>Individual mode creates one task per fellow. Team mode creates one shared task per cohort. Bulk assignments also include eligible recipients who join later.</p>
   <form method="post" novalidate>
     {% csrf_token %}
+    {{ form.submission_id }}{{ form.submission_id.errors }}
     {{ form.non_field_errors }}
     {{ form.title.errors }}<p>{{ form.title.label_tag }} {{ form.title }}</p>
     {{ form.description.errors }}<p>{{ form.description.label_tag }} {{ form.description }}</p>

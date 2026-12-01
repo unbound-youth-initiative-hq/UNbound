@@ -47,12 +47,14 @@ def assign_current_recipients(assignment):
     return [task for task in records if task is not None]
 
 
+@transaction.atomic
 def sync_assignment(assignment_id):
-    assignment = BulkTaskAssignment.objects.filter(pk=assignment_id, assign_to_future=True).first()
+    assignment = BulkTaskAssignment.objects.select_for_update().filter(pk=assignment_id, assign_to_future=True).first()
     if assignment:
         assign_current_recipients(assignment)
 
 
+@transaction.atomic
 def sync_fellow_assignments(fellow_id):
     fellow = active_fellows().filter(pk=fellow_id).first()
     if not fellow:
@@ -66,7 +68,7 @@ def sync_fellow_assignments(fellow_id):
         recipient_match |= Q(cohort_id=fellow.cohort_id)
     recipients = BulkTaskRecipient.objects.filter(assignment_id=OuterRef('pk')).filter(recipient_match)
     assignments = BulkTaskAssignment.objects.filter(audience_match, ~Exists(recipients), assign_to_future=True)
-    for assignment in assignments.order_by('pk'):
+    for assignment in assignments.order_by('pk').select_for_update():
         if assignment.audience == audience.ALL_TEAM:
             assign_recipient(assignment, cohort_id=fellow.cohort_id)
         else:
@@ -74,12 +76,29 @@ def sync_fellow_assignments(fellow_id):
 
 
 @transaction.atomic
-def publish_bulk_assignment(**details):
-    assignment = BulkTaskAssignment.objects.create(**details)
+def publish_bulk_assignment(*, submission_id=None, attachment=None, **details):
+    """A replay of the same Admin submission returns its assignment and no creation result."""
+    if submission_id is None:
+        assignment = BulkTaskAssignment.objects.create(**details)
+    else:
+        assignment, created = BulkTaskAssignment.objects.get_or_create(submission_id=submission_id, defaults=details)
+        if not created:
+            return assignment, None
     tasks = assign_current_recipients(assignment)
+    if attachment:
+        attachment.assignment = assignment
+        attachment.save()
     # Catch an enrollment that committed while the new assignment was still invisible.
     transaction.on_commit(lambda: sync_assignment(assignment.pk), robust=True)
     return assignment, tasks
+
+
+@transaction.atomic
+def delete_bulk_assignments(assignment_ids):
+    # Enrollment takes the same parent locks. Include any task it committed before deletion.
+    locked = BulkTaskAssignment.objects.filter(pk__in=assignment_ids).order_by('pk').select_for_update()
+    ids = list(locked.values_list('pk', flat=True))
+    BulkTaskAssignment.objects.filter(pk__in=ids).delete()
 
 
 @transaction.atomic
