@@ -480,6 +480,13 @@ def badge_icon(request, pk):
     return HttpResponse(bytes(badge.icon_png), content_type='image/png')
 
 
+def visible_tasks(fellow):
+    audience = Q(assigned_to=fellow)
+    if fellow.cohort_id:
+        audience |= Q(scope=Task.Scope.TEAM, cohort_id=fellow.cohort_id)
+    return Task.objects.filter(audience, availability_task_visibility_filter(fellow))
+
+
 class BadgesAPIView(APIView):
     def get(self, request, *args, **kwargs):
         if not hasattr(request.user, 'fellow_profile'):
@@ -496,13 +503,29 @@ class BadgesAPIView(APIView):
         earned_count = sum(record.earned for record in fellow_badges)
         total_count = len(fellow_badges)
 
+        task_ids = {record.badge.related_task_id for record in fellow_badges}
+        assignment_ids = {record.badge.related_assignment_id for record in fellow_badges}
+        related_tasks = visible_tasks(fellow).filter(
+            Q(pk__in=task_ids) | Q(bulk_recipient__assignment_id__in=assignment_ids), source=Task.Source.UNBOUND,
+        ).order_by('pk').values_list('pk', 'bulk_recipient__assignment_id')
+        visible_ids = set()
+        assignment_tasks = {}
+        for task_id, assignment_id in related_tasks:
+            visible_ids.add(task_id)
+            if assignment_id:
+                assignment_tasks.setdefault(assignment_id, task_id)
+
         badges_data = []
         for fb in fellow_badges:
             b = fb.badge
+            description, related_url = b.display_description_and_url()
+            task_id = b.related_task_id if b.related_task_id in visible_ids else assignment_tasks.get(b.related_assignment_id)
             badges_data.append({
                 'id': b.id,
                 'name': b.name,
-                'description': b.description,
+                'description': description,
+                'related_url': related_url,
+                'related_task_id': task_id,
                 'color': b.color,
                 'icon_class': b.icon_class,
                 'artwork': b.artwork,
@@ -528,17 +551,7 @@ class TaskViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         if not hasattr(self.request.user, 'fellow_profile'):
             return Task.objects.none()
-        fellow = self.request.user.fellow_profile
-
-        if fellow.cohort:
-            qs = Task.objects.filter(
-                Q(assigned_to=fellow) |
-                (Q(scope=Task.Scope.TEAM) & Q(cohort=fellow.cohort))
-            )
-        else:
-            qs = Task.objects.filter(assigned_to=fellow)
-
-        return qs.filter(availability_task_visibility_filter(fellow)).select_related(
+        return visible_tasks(self.request.user.fellow_profile).select_related(
             'attachment', 'bulk_recipient__assignment__attachment',
         ).order_by('-created_at')
 

@@ -1,8 +1,28 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { taskCardsMarkup, phaseRoadmapMarkup, readJsonResponse, safeUrl, safeColor, safeIcon, percentage, adjacentAvailabilitySlot, availabilityDateBands } = require('../static/dashboard-utils.js');
+const { badgeLinkMarkup, taskCardsMarkup, phaseRoadmapMarkup, readJsonResponse, safeUrl, safeColor, safeIcon, percentage, adjacentAvailabilitySlot, availabilityDateBands } = require('../static/dashboard-utils.js');
 
 const task = { id: 12, title: 'Prepare notes', description: 'Team work', scope: 'team', status: 'pending', source: 'unbound' };
+
+test('UNbound styling follows the task source and keeps the selected icon', () => {
+  const assignment = { ...task, icon: 'fa-book', color: '#e0a009' };
+  const assigned = taskCardsMarkup([assignment], '');
+  assert.match(assigned, /class="proto-task-card unbound-task"/);
+  assert.match(assigned, /class="proto-task-icon-box"><i class="fa-solid fa-book"/);
+  assert.match(assigned, /class="status-select-pill pending"/);
+  const selfCreated = taskCardsMarkup([{ ...assignment, source: 'self' }], '');
+  assert.doesNotMatch(selfCreated, /unbound-task/);
+  assert.match(selfCreated, /background-color: #e0a009/);
+});
+
+test('badge links point to a focusable task card or a safe HTTPS resource', () => {
+  assert.match(badgeLinkMarkup({ related_task_id: 12 }), /href="\/dashboard\/\?task=12" data-related-task="12"/);
+  assert.match(taskCardsMarkup([{ ...task, status: 'complete' }], ''), /id="task-12" tabindex="-1"/);
+  const formLink = badgeLinkMarkup({ related_url: 'https://forms.gle/example?a=1&b=2' });
+  assert.match(formLink, /href="https:\/\/forms\.gle\/example\?a=1&amp;b=2" target="_blank"/);
+  assert.match(formLink, /Related resource/);
+  assert.equal(badgeLinkMarkup({ related_task_id: '12"onclick=bad', related_url: 'javascript:alert(1)' }), '');
+});
 
 test('actual task renderer treats hostile task text as text and rejects attribute injection', () => {
   const html = taskCardsMarkup([{ ...task, title: '<img src=x onerror="alert(1)">', description: '</div><script>alert(1)</script>', icon: 'fa-check" onclick="alert(1)', color: 'red; background:url(javascript:alert(1))' }], '');

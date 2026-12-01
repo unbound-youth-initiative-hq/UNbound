@@ -24,6 +24,8 @@ If the email button is missing from **Tasks**, the coordinator needs permission 
 
 To award a milestone, open **Fellows and awards**, click the fellow’s name, mark the badge **Earned** in their badge rows, and click **Save**. To change the milestone itself, open **Badges** and edit its name, artwork, earning rule, or XP reward. Coordinators can choose one of the 15 supplied illustrations or upload a custom image.
 
+Under **Related task or resource**, choose a task, a bulk assignment, or an HTTPS resource URL. A bulk assignment opens each fellow’s own task registration if they have one. Resource links are visible on the badge before it is earned. An existing description ending in a plain HTTPS link automatically displays that link as **Related resource**.
+
 Mission Control and Milestones show the fellow’s rank from their earned badge count. Their cohort’s **Current phase** is managed under **Cohort projects and phases**.
 
 | Earned badges | Fellowship rank |

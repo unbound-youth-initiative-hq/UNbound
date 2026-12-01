@@ -395,6 +395,7 @@ img { display: block; max-width: 100%; }
 .task-cards-list { display: flex; flex-direction: column; gap: 14px; }
 .proto-task-card { display: flex; align-items: center; gap: 18px; padding: 18px 22px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); transition: border-color 0.18s, box-shadow 0.18s; }
 .proto-task-card:hover { border-color: var(--accent); box-shadow: 0 4px 18px rgba(0, 180, 216, 0.08); }
+.proto-task-card:focus { outline: 2px solid var(--accent-dk); outline-offset: 2px; }
 .proto-task-icon-box { width: 54px; height: 54px; border-radius: 14px; display: grid; place-items: center; flex-shrink: 0; color: #ffffff; font-size: 22px; }
 .proto-task-content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .source-badge { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-dk); background: var(--accent-soft); padding: 3px 10px; border-radius: 999px; width: fit-content; border: 1px solid rgba(0, 180, 216, 0.2); }
@@ -669,6 +670,18 @@ body[data-accent="amber"] { --accent: #d8a03e; --accent-dk: #72500c; --accent-li
 }
 .proto-task-card:hover { background: var(--surface-input); }
 .folder-status-pill, .source-badge, .status-select-pill.in_progress { border-color: var(--accent-soft); }
+.proto-task-card.unbound-task {
+  --unbound-blue: #0365a6;
+  background: #f2f8fc;
+  border-color: #bad6e8;
+  border-inline-start: 4px solid var(--unbound-blue);
+}
+.proto-task-card.unbound-task:hover {
+  background: #eaf4fb;
+  border-color: var(--unbound-blue);
+}
+.unbound-task .proto-task-icon-box { background: var(--unbound-blue); color: #fff; }
+.unbound-task .source-badge { color: var(--unbound-blue); background: #e1eff9; border-color: #bad6e8; }
 .task-section { gap: 16px; padding: 22px; border-radius: var(--radius); }
 .add-task-form input, .task-form input, .task-status, .tz-select, .w2m-select,
 .input-field, select, textarea {
@@ -712,7 +725,8 @@ body[data-accent="amber"] { --accent: #d8a03e; --accent-dk: #72500c; --accent-li
 .badge-card.unearned .badge-icon-circle { background: linear-gradient(145deg, rgba(255, 255, 255, .9), rgba(218, 232, 240, .82)) !important; color: #91a7b5; }
 .badge-copy { min-width: 0; }
 .badge-title { font-size: 15px; margin: 0 0 5px; }
-.badge-desc { font-size: 12.5px; line-height: 1.5; margin: 0; }
+.badge-desc { font-size: 12.5px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
+.badge-related-link { margin-top: 8px; min-height: 32px; text-decoration: none; }
 .badge-progress-column { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
 .badge-progress-wrap { width: 100%; margin: 0; }
 .badge-progress-text { text-align: right; }

@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from django.db import models
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
+from django.core.validators import RegexValidator, URLValidator
 from django.utils import timezone
 
 from .artwork import BadgeArtwork
@@ -799,17 +799,63 @@ class Badge(models.Model):
     artwork = models.CharField(max_length=20, choices=BadgeArtwork, blank=True)
     icon_png = models.BinaryField(blank=True, default=bytes)
     order = models.PositiveIntegerField(default=0)
+    related_task = models.ForeignKey(
+        Task, blank=True, null=True, on_delete=models.SET_NULL, related_name='+',
+        limit_choices_to={'source': Task.Source.UNBOUND},
+        help_text='Fellows see the link when they can access this task. For a bulk publication, choose its assignment below.',
+    )
+    related_assignment = models.ForeignKey(
+        BulkTaskAssignment, blank=True, null=True, on_delete=models.SET_NULL, related_name='+',
+        help_text='Choose a bulk assignment to link each fellow to their own task.',
+    )
+    related_url = models.URLField(
+        'Related resource URL', blank=True, db_default='', max_length=2048, validators=[validate_resource_url],
+        help_text='Use an HTTPS link. Fellows can see the link even while the badge is locked.',
+    )
 
     trigger_type = models.CharField(max_length=20, choices=TriggerType.choices, default=TriggerType.MANUAL)
     required_task_count = models.PositiveIntegerField(default=0, help_text="Number of completed tasks required to unlock.")
     required_phase = models.CharField(max_length=50, blank=True, help_text="Phase required for a project-phase award.")
     xp_reward = models.PositiveIntegerField(default=100, help_text="XP awarded when badge is earned.")
 
+    def clean(self):
+        super().clean()
+        if sum(bool(destination) for destination in (self.related_task_id, self.related_assignment_id, self.related_url)) > 1:
+            raise ValidationError('Choose one badge destination: a task, a bulk assignment, or a resource URL.')
+
+    def display_description_and_url(self):
+        """Show a plain HTTPS link at the end of a legacy description as a resource."""
+        description = self.description
+        url = self.related_url
+        if self.related_task_id or self.related_assignment_id:
+            return description, url
+        parts = description.strip().rsplit(maxsplit=1)
+        if parts and parts[-1].startswith('https://') and (not url or url == parts[-1]):
+            try:
+                URLValidator(schemes=['https'])(parts[-1])
+                validate_resource_url(parts[-1])
+            except ValidationError:
+                pass
+            else:
+                prefix = parts[0].rstrip(':').rstrip() if len(parts) == 2 else ''
+                return prefix, parts[-1]
+        return description, url
+
     def __str__(self):
         return self.name
 
     class Meta:
         ordering = ['order']
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(related_task__isnull=True, related_assignment__isnull=True)
+                    | models.Q(related_task__isnull=True, related_url='')
+                    | models.Q(related_assignment__isnull=True, related_url='')
+                ),
+                name='badge_at_most_one_destination',
+            ),
+        ]
 
 
 class FellowBadge(models.Model):

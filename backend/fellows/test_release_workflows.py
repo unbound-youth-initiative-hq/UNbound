@@ -5,8 +5,9 @@ from django.core.management import call_command
 from django.db import OperationalError
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
-from .models import Cohort, Fellow, Phase, SDG, Task, ReminderBatch, ReminderDelivery, InviteCode
+from .models import Badge, BulkTaskAssignment, Cohort, Fellow, Phase, SDG, Task, ReminderBatch, ReminderDelivery, InviteCode
 from .reminders import dispatch_reminders
+from .task_assignments import publish_bulk_assignment
 
 
 class ReleaseWorkflowTests(TestCase):
@@ -105,6 +106,63 @@ class ReleaseWorkflowTests(TestCase):
         self.assertEqual(record['artwork'], 'stars')
         self.assertEqual(self.client.post(admin_url, {**payload, 'remove_custom_icon': 'on'}).status_code, 302)
         self.assertEqual(self.client.get(image_url).status_code, 404)
+
+    def test_badges_link_only_to_tasks_the_current_fellow_can_open(self):
+        peer = Fellow.objects.create(user=get_user_model().objects.create_user('peer'), cohort=self.cohort)
+        direct = Task.objects.create(title='Personal submission', source=Task.Source.UNBOUND, assigned_to=self.fellow)
+        assignment, _ = publish_bulk_assignment(
+            title='Review the plan', audience=BulkTaskAssignment.Audience.COHORT_INDIVIDUAL, cohort=self.cohort,
+        )
+        matches = self.client.get(reverse('admin:autocomplete'), {
+            'app_label': 'fellows', 'model_name': 'badge', 'field_name': 'related_assignment', 'term': 'Review the plan',
+        }).json()['results']
+        self.assertEqual([match['id'] for match in matches], [str(assignment.pk)])
+        personal_badge = Badge.objects.get(slug='charting-the-stars')
+        personal_badge.related_task = direct
+        personal_badge.save(update_fields=['related_task'])
+        bulk_badge = Badge.objects.get(slug='launch-sequence')
+        bulk_badge.related_assignment = assignment
+        bulk_badge.save(update_fields=['related_assignment'])
+        for fellow, direct_id in ((self.fellow, direct.pk), (peer, None)):
+            self.client.force_login(fellow.user)
+            badges = {badge['id']: badge for badge in self.client.get(reverse('badges-api')).json()['badges']}
+            self.assertEqual(badges[personal_badge.pk]['related_task_id'], direct_id)
+            self.assertFalse(badges[bulk_badge.pk]['earned'])
+            linked_task_id = badges[bulk_badge.pk]['related_task_id']
+            self.assertEqual(linked_task_id, assignment.recipients.get(fellow=fellow).task_id)
+            self.assertEqual(self.client.get(reverse('task-detail', args=[linked_task_id])).status_code, 200)
+
+        unrelated = Fellow.objects.create(user=get_user_model().objects.create_user('unrelated'))
+        self.client.force_login(unrelated.user)
+        badges = {badge['id']: badge for badge in self.client.get(reverse('badges-api')).json()['badges']}
+        self.assertIsNone(badges[bulk_badge.pk]['related_task_id'])
+        self.assertEqual(self.client.get(reverse('task-detail', args=[direct.pk])).status_code, 404)
+
+    def test_existing_badge_description_link_and_configured_resource_are_displayed(self):
+        badge = Badge.objects.get(slug='unbound-bingo')
+        resource = 'https://forms.gle/sample'
+        badge.description = f'Complete UNbound BINGO: {resource}'
+        badge.save(update_fields=['description'])
+
+        def fetch_badge():
+            return next(item for item in self.client.get(reverse('badges-api')).json()['badges'] if item['id'] == badge.pk)
+
+        record = fetch_badge()
+        self.assertEqual((record['description'], record['related_url'], record['earned']),
+                         ('Complete UNbound BINGO', resource, False))
+        badge.refresh_from_db()
+        self.assertIn(resource, badge.description)
+        url = reverse('admin:fellows_badge_change', args=[badge.pk])
+        data = {'name': badge.name, 'slug': badge.slug, 'description': 'Complete UNbound BINGO',
+                'color': badge.color, 'icon_class': badge.icon_class, 'order': badge.order,
+                'trigger_type': badge.trigger_type, 'required_task_count': 0, 'xp_reward': 100, '_save': 'Save'}
+        task = Task.objects.create(title='BINGO', source=Task.Source.UNBOUND, assigned_to=self.fellow)
+        self.assertContains(self.client.post(url, {**data, 'related_url': resource, 'related_task': task.pk}),
+                            'Choose one badge destination')
+        self.assertContains(self.client.post(url, {**data, 'related_url': 'http://example.com/'}),
+                            'Enter a valid HTTPS link')
+        self.assertEqual(self.client.post(url, {**data, 'related_url': resource}).status_code, 302)
+        self.assertEqual(fetch_badge()['related_url'], resource)
 
     def test_overview_creates_no_assignments_and_preserves_empty_sdgs(self):
         response = self.client.get('/api/dashboard/overview/')

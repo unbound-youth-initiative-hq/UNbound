@@ -90,13 +90,15 @@
       const status = ['pending', 'in_progress', 'complete'].includes(task.status) ? task.status : 'pending';
       const label = { pending: 'Pending', in_progress: 'In Progress', complete: 'Completed' }[status];
       const team = task.scope === 'team';
+      const assignedByUnbound = task.source === 'unbound';
       const color = safeColor(task.color, team ? '#00B4D8' : '#e0a009');
       const icon = safeIcon(task.icon, team ? 'fa-pen-to-square' : 'fa-check');
-      return `<div class="proto-task-card ${status === 'complete' ? 'completed' : ''}">
-        <div class="proto-task-icon-box" style="background-color: ${color}; color: ${taskIconForeground(color)};"><i class="fa-solid ${icon}"></i></div>
+      const iconStyle = assignedByUnbound ? '' : ` style="background-color: ${color}; color: ${taskIconForeground(color)};"`;
+      return `<div class="proto-task-card${assignedByUnbound ? ' unbound-task' : ''}${status === 'complete' ? ' completed' : ''}" id="task-${id}" tabindex="-1" role="group" aria-labelledby="task-title-${id}">
+        <div class="proto-task-icon-box"${iconStyle}><i class="fa-solid ${icon}"></i></div>
         <div class="proto-task-content">
-          ${task.source === 'unbound' ? '<div class="source-badge"><i class="fa-solid fa-globe"></i> ASSIGNED BY UNBOUND</div>' : ''}
-          <div class="proto-task-title">${escapeHtml(task.title)}</div>
+          ${assignedByUnbound ? '<div class="source-badge"><i class="fa-solid fa-globe"></i> ASSIGNED BY UNBOUND</div>' : ''}
+          <div class="proto-task-title" id="task-title-${id}">${escapeHtml(task.title)}</div>
           ${task.description ? `<div class="proto-task-desc">${escapeHtml(task.description)}</div>` : ''}
           ${task.due_date ? `<div class="proto-task-desc">Due ${escapeHtml(task.due_date)}${task.due_time ? ` · ${formatTaskTime(task.due_time)}` : ''}</div>` : ''}
           ${taskAttachmentMarkup(task.attachment)}
@@ -113,6 +115,21 @@
         </div>
       </div>`;
     }).join('');
+  }
+
+  function badgeLinkMarkup(badge) {
+    const taskId = recordId(badge.related_task_id);
+    const resource = safeUrl(badge.related_url, '');
+    const classes = 'btn btn-ghost btn-sm badge-related-link';
+    if (taskId) {
+      return `<a class="${classes}" href="/dashboard/?task=${taskId}" data-related-task="${taskId}">
+        <i class="fa-solid fa-list-check" aria-hidden="true"></i> Related task
+      </a>`;
+    }
+    if (!resource) return '';
+    return `<a class="${classes}" href="${escapeHtml(resource)}" target="_blank" rel="noopener noreferrer">
+      <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Related resource
+    </a>`;
   }
 
   function phaseRoadmapMarkup(phases, currentPhase) {
@@ -172,5 +189,5 @@
     });
   }
 
-  return { taskIconForeground, escapeHtml, safeUrl, safeColor, safeIcon, percentage, recordId, readJsonResponse, taskCardsMarkup, phaseRoadmapMarkup, formatTaskTime, adjacentAvailabilitySlot, availabilityDateBands };
+  return { taskIconForeground, escapeHtml, safeUrl, safeColor, safeIcon, percentage, recordId, readJsonResponse, taskCardsMarkup, badgeLinkMarkup, phaseRoadmapMarkup, formatTaskTime, adjacentAvailabilitySlot, availabilityDateBands };
 }));

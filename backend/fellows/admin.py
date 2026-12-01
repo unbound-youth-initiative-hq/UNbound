@@ -398,6 +398,7 @@ class BulkTaskAssignmentAdmin(admin.ModelAdmin):
     list_display = ['title', 'id', 'audience', 'cohort', 'due_date', 'registrations', 'assign_to_future']
     list_filter = ['audience', 'assign_to_future']
     search_fields = ['title', 'description']
+    ordering = ['title', 'pk']
     readonly_fields = ['audience', 'cohort']
     fieldsets = [
         ('Assignment', {
@@ -676,7 +677,13 @@ class BadgeAdmin(admin.ModelAdmin):
     prepopulated_fields = {'slug': ('name',)}
     list_display = ['name', 'trigger_type', 'required_task_count', 'required_phase', 'xp_reward', 'color', 'order']
     ordering = ['order']
-    fieldsets = [('Badge', {'fields': ('name', 'slug', 'description', 'current_artwork', 'artwork', 'custom_icon', 'remove_custom_icon', 'icon_class', 'color', 'order')}), ('How it is earned', {'fields': ('trigger_type', 'required_task_count', 'required_phase', 'xp_reward')})]
+    autocomplete_fields = ['related_task', 'related_assignment']
+    fieldsets = [
+        ('Badge', {'fields': ('name', 'slug', 'description', 'current_artwork', 'artwork', 'custom_icon',
+                              'remove_custom_icon', 'icon_class', 'color', 'order')}),
+        ('Related task or resource', {'fields': ('related_task', 'related_assignment', 'related_url')}),
+        ('How it is earned', {'fields': ('trigger_type', 'required_task_count', 'required_phase', 'xp_reward')}),
+    ]
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         if db_field.name == 'required_phase':
