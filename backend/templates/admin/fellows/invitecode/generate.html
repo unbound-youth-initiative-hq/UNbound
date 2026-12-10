@@ -1,12 +1,41 @@
 {% extends "admin/base_site.html" %}
 {% block content %}
-  <p>Create five single-use invitation codes for a cohort or for fellows who will be assigned later.</p>
+  <p>Choose an active cohort to assign fellows on registration, or choose Unassigned fellows to assign them later.</p>
   <form method="post">
     {% csrf_token %}
-    {{ form.as_p }}
+    {{ form.non_field_errors }}
+    {{ form.audience.errors }}
+    <p>{{ form.audience.label_tag }} {{ form.audience }}</p>
+    <div id="invite-cohort-row">
+      {{ form.cohort.errors }}
+      <p>{{ form.cohort.label_tag }} {{ form.cohort }}</p>
+    </div>
+    {{ form.count.errors }}
+    <p>{{ form.count.label_tag }} {{ form.count }}<br>
+      <span class="help" id="id_count_helptext">{{ form.count.help_text }}</span>
+    </p>
     <div class="submit-row">
       <input type="submit" value="Generate invitations" class="default">
       <a href="{% url 'admin:fellows_invitecode_changelist' %}" class="closelink">Cancel</a>
     </div>
   </form>
+  <script>
+    (() => {
+      const audience = document.getElementById('id_audience');
+      const cohort = document.getElementById('id_cohort');
+      const cohortRow = document.getElementById('invite-cohort-row');
+
+      function updateCohortField() {
+        const needsCohort = audience.value === 'cohort';
+        cohortRow.hidden = !needsCohort;
+        cohort.disabled = !needsCohort;
+        cohort.required = needsCohort;
+        if (!needsCohort) cohort.value = '';
+      }
+
+      audience.addEventListener('change', updateCohortField);
+      window.addEventListener('pageshow', updateCohortField);
+      updateCohortField();
+    })();
+  </script>
 {% endblock %}

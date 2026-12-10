@@ -6,10 +6,12 @@ Sign in at `/admin/` to open the **Coordinator workspace**. Its shortcuts depend
 | --- | --- |
 | **Assignments** | Choose **Assign work** to create a task or **Manage assignments and email drafts** to open the task list. **Overdue assignments** opens the same list filtered to overdue work. |
 | **Scheduling** | Choose **Open a WhenBound poll** to collect availability or **Publish a confirmed meeting** once the time is set. **Active WhenBound polls** lists the open polls. |
-| **Fellows and cohorts** | Open **Fellows and awards** to update a fellow or award a badge, **Cohort projects and phases** to update a cohort, or **Generate invitations** for five single-use codes. |
+| **Fellows and cohorts** | Open **Fellows and awards** to update a fellow or award a badge, **Cohort projects and phases** to update a cohort, or **Generate invitations** to create single-use codes. |
 | **Resources** | Choose **Publish a resource** to share a link, **Manage resources** to edit its audience or publication status, or **Manage cohort resources and pins** to open a cohort. |
 
 Expand **Program setup and all records** to reach the individual lists, including **Badges**, **Phases**, and **Invite codes**.
+
+Choose **A specific cohort** to place fellows in that cohort when they register. Choose **Unassigned fellows** to let them register and assign their cohorts later under **Fellows and awards**. **Number of codes** defaults to one and accepts up to 100 per batch.
 
 ## Task email drafts
 

@@ -150,14 +150,14 @@ class InviteCodeAdmin(admin.ModelAdmin):
             return HttpResponseForbidden('You do not have permission to generate invitations.')
         form = InviteBatchForm(request.POST if request.method == 'POST' else None)
         if request.method == 'POST' and form.is_valid():
-            with transaction.atomic():
-                created = [
-                    InviteCode.objects.create(
-                        created_by=request.user, cohort=form.cleaned_data['cohort'], max_uses=1,
-                    )
-                    for _ in range(5)
-                ]
-            self.message_user(request, f"Created five single-use invitations: {', '.join(invite.code for invite in created)}")
+            count = form.cleaned_data['count']
+            created = InviteCode.objects.bulk_create([
+                InviteCode(created_by=request.user, cohort=form.cleaned_data['cohort'], max_uses=1)
+                for _ in range(count)
+            ])
+            label = 'invitation' if count == 1 else 'invitations'
+            codes = ', '.join(invite.code for invite in created)
+            self.message_user(request, f'Created {count} single-use {label}. {codes}', messages.SUCCESS)
             return redirect('admin:fellows_invitecode_changelist')
         return render(request, 'admin/fellows/invitecode/generate.html', {
             **self.admin_site.each_context(request), 'title': 'Generate invitations', 'form': form,
