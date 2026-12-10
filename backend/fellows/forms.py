@@ -36,14 +36,27 @@ class InviteBatchForm(forms.Form):
         choices=[('', 'Choose an audience'), ('cohort', 'A specific cohort'), ('unassigned', 'Unassigned fellows')],
     )
     cohort = forms.ModelChoiceField(queryset=Cohort.objects.filter(is_active=True), required=False)
+    count = forms.IntegerField(
+        label='Number of codes', initial=1, required=False, min_value=1, max_value=100,
+        help_text='Each code can be used once. Generate up to 100 codes per batch.',
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.is_bound and self.data.get(self.add_prefix('audience')) == 'unassigned':
+            self.data = self.data.copy()
+            self.data.pop(self.add_prefix('cohort'), None)
 
     def clean(self):
         data = super().clean()
-        if data.get('audience') == 'cohort' and not data.get('cohort'):
+        if data.get('audience') == 'cohort' and 'cohort' in data and data['cohort'] is None:
             self.add_error('cohort', 'Choose an active cohort.')
         elif data.get('audience') == 'unassigned':
             data['cohort'] = None
         return data
+
+    def clean_count(self):
+        return self.cleaned_data['count'] or 1
 
 
 class AvailabilityRequestAdminForm(forms.ModelForm):

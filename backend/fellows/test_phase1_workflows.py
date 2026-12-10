@@ -140,13 +140,30 @@ class PhaseOneWorkflowTests(TestCase):
 
     def test_invitation_batches_require_an_explicit_audience(self):
         url = reverse('admin:fellows_invitecode_generate')
+        page = self.admin_client.get(url)
+        self.assertEqual(page.context['form']['count'].value(), 1)
+        self.assertContains(page, 'type="number" name="count" value="1"')
+        self.assertContains(self.admin_post(url, {}), 'This field is required.')
         response = self.admin_post(url, {'audience': 'cohort'})
         self.assertContains(response, 'Choose an active cohort.')
         self.assertEqual(InviteCode.objects.count(), 0)
-        self.assertEqual(self.admin_post(url, {'audience': 'cohort', 'cohort': self.cohort.pk}).status_code, 302)
-        self.assertEqual(InviteCode.objects.filter(cohort=self.cohort, max_uses=1).count(), 5)
-        self.assertEqual(self.admin_post(url, {'audience': 'unassigned'}).status_code, 302)
-        self.assertEqual(InviteCode.objects.filter(cohort=None, max_uses=1).count(), 5)
+        response = self.admin_post(url, {'audience': 'cohort', 'cohort': self.cohort.pk, 'count': '3'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(InviteCode.objects.filter(cohort=self.cohort, max_uses=1).count(), 3)
+        response = self.admin_post(url, {'audience': 'unassigned', 'cohort': self.cohort.pk})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(InviteCode.objects.filter(cohort=None, max_uses=1).count(), 1)
+
+    def test_invitation_batches_validate_the_count(self):
+        url = reverse('admin:fellows_invitecode_generate')
+        for count in ('0', '101', '2.5'):
+            with self.subTest(count=count):
+                response = self.admin_post(url, {'audience': 'unassigned', 'count': count})
+                self.assertTrue(response.context['form']['count'].errors)
+                self.assertFalse(InviteCode.objects.exists())
+        response = self.admin_post(url, {'audience': 'unassigned', 'cohort': 'invalid', 'count': ''})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(InviteCode.objects.filter(cohort=None, max_uses=1).count(), 1)
 
     def test_whenbound_rechecks_responses_before_resetting_window(self):
         fellow = self.make_fellow('alex', cohort=self.cohort)
