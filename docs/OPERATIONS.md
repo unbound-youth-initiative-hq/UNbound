@@ -32,7 +32,7 @@ The **UNbound update audit** GitHub Actions workflow checks the resolved depende
 2. In repository **Settings → Secrets and variables → Actions → Variables**, set `UNBOUND_RENDER_PYTHON_VERSION` to the exact Python version from the live Render build log. Update it after deploying a new Python patch.
 3. In your GitHub notification settings, enable **Actions** and opt into failed workflow runs. Scheduled notifications go to the account that enabled the workflow or last changed the schedule. Run **UNbound update audit** once from the **Actions** tab to confirm setup.
 
-For a dependency alert, install the `basic-launch` requirements into a temporary directory with `python -m pip install --target <directory> -r backend/requirements.txt`. Run `pip-audit --strict --path <directory>` to see the advisory details. Review the fixes and open a dependency PR with the updated pins. For a Python alert, verify the Render runtime and release notes before updating `PYTHON_VERSION`. GitHub Actions reports the outcome, and the local audit gives you the package and advisory details.
+For a dependency alert, open **Audit resolved dependencies** in the failed job. The table lists each affected package, installed version, advisory ID and available fixes. If the scan itself failed, resolve that error and rerun the job. To reproduce the check, install the branch's requirements into an empty temporary directory with `python -m pip install --target <directory> -r backend/requirements.txt` and run `pip-audit --strict --path <directory>`. Test the updated pins and open a dependency PR. For a Python alert, verify the Render runtime and release notes before updating `PYTHON_VERSION`.
 
 ## Task email drafts
 

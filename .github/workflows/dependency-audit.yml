@@ -45,16 +45,9 @@ jobs:
             echo '::error::Could not resolve and install the launch requirements. Reproduce the install in a temporary environment to review the error.'
             exit 1
           fi
-          if python -m pip_audit --strict --path "$report_dir/dependencies" \
-              --format json --output "$report_dir/audit.json" >"$report_dir/audit.log" 2>&1; then
-            echo 'Dependency audit passed.'
-          elif [[ -s "$report_dir/audit.json" ]]; then
-            echo '::error::Dependency updates need review. Audit a local installation of the launch requirements for the advisory details.'
-            exit 1
-          else
-            echo '::error::The dependency audit could not finish. Check dependency resolution and the advisory service.'
-            exit 1
-          fi
+          # Keep package, version, advisory ID and fix columns visible in Actions.
+          # Let pip-audit fail the job on findings or an incomplete scan.
+          python -m pip_audit --strict --path "$report_dir/dependencies" --format columns
 
       - name: Compare the recorded Render runtime
         if: ${{ !cancelled() && steps.python.outcome == 'success' && github.event_name != 'pull_request' }}
