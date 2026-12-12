@@ -66,7 +66,11 @@ class CohortResourcesAndScheduleTests(TestCase):
         self.assertEqual(resource.cohorts.count(), 2)
 
         form['audience'] = 'all'
-        self.assertEqual(self.client.post(reverse('admin:fellows_shareddriveresource_change', args=[resource.pk]), form).status_code, 302)
+        edit = reverse('admin:fellows_shareddriveresource_change', args=[resource.pk])
+        self.assertContains(self.client.post(edit, form), 'This will also reach other active cohorts')
+        resource.refresh_from_db()
+        self.assertEqual(resource.audience, 'selected')
+        self.assertEqual(self.client.post(edit, {**form, 'confirm_expansion': 'on'}).status_code, 302)
         resource.refresh_from_db()
         self.assertEqual(resource.audience, 'all')
         self.assertFalse(resource.cohorts.exists())

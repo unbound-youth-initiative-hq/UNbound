@@ -14,4 +14,6 @@ class Command(BaseCommand):
         permissions += list(Permission.objects.filter(content_type__app_label='auth', codename='view_user'))
         permissions += list(Permission.objects.filter(content_type__app_label='fellows', codename='view_reminderdelivery'))
         group.permissions.set(permissions)
-        self.stdout.write(self.style.SUCCESS('UNbound coordinators group updated. Assign it and Staff status to approved operators in Users.'))
+        daily, _ = Group.objects.get_or_create(name='UNbound daily coordinators')
+        daily.permissions.set(p for p in permissions if not p.codename.startswith('delete_'))
+        self.stdout.write(self.style.SUCCESS('Coordinator groups updated. Use daily coordinators for routine work. Reserve UNbound coordinators for leads.'))

@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from uuid import uuid4
 from urllib.parse import urlsplit
 
 from django.db import models
@@ -19,6 +20,15 @@ def generate_random_code():
     part1 = ''.join(secrets.choice(chars) for _ in range(4))
     part2 = ''.join(secrets.choice(chars) for _ in range(4))
     return f"UNBOUND-{part1}-{part2}"
+
+
+class CoordinatorSubmission(models.Model):
+    """A receipt for a retried custom admin form, without storing codes or messages."""
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    creator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16)
+    created_at = models.DateTimeField(auto_now_add=True)
+    records = models.JSONField(default=list)
 
 
 class SDG(models.Model):
@@ -174,6 +184,20 @@ class SharedDriveResource(DriveResource):
     )
     is_published = models.BooleanField(default=True)
 
+    publish_at = models.DateTimeField(null=True, blank=True, help_text='Optional. Leave blank to show immediately.')
+    unpublish_at = models.DateTimeField(null=True, blank=True, help_text='Optional. Times are in Monterrey.')
+
+    @classmethod
+    def visible_in(cls, cohort_id):
+        now = timezone.now()
+        return cls.objects.filter(
+            models.Exists(Cohort.objects.filter(pk=cohort_id, is_active=True)),
+            models.Q(publish_at__isnull=True) | models.Q(publish_at__lte=now),
+            models.Q(unpublish_at__isnull=True) | models.Q(unpublish_at__gt=now),
+            models.Q(audience=cls.Audience.ALL) | models.Q(audience=cls.Audience.SELECTED, cohorts=cohort_id),
+            is_published=True,
+        ).distinct()
+
     class Meta(DriveResource.Meta):
         verbose_name = 'shared resource'
 
@@ -228,26 +252,35 @@ class InviteCode(models.Model):
     )
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_invite_codes')
 
+    @classmethod
+    def available(cls):
+        return cls.objects.filter(
+            models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=timezone.now()),
+            models.Q(cohort__isnull=True) | models.Q(cohort__is_active=True),
+            is_active=True, times_used__lt=models.F('max_uses'),
+        )
+
     def is_valid(self):
+        if self.cohort_id and not self.cohort.is_active:
+            return False, 'This cohort is inactive. Request a new code.'
         if not self.is_active:
             return False, "This invite code has been deactivated."
         if self.times_used >= self.max_uses:
             return False, "This invite code has already reached its maximum usage limit."
-        if self.expires_at and timezone.now() > self.expires_at:
+        if self.expires_at and timezone.now() >= self.expires_at:
             return False, "This invite code has expired."
         return True, "Valid code"
 
     def mark_as_used(self, user):
         from django.core.exceptions import ValidationError
-        eligible = type(self).objects.filter(pk=self.pk, is_active=True, times_used__lt=models.F('max_uses')).filter(models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=timezone.now()))
+        eligible = type(self).available().filter(pk=self.pk)
         if not eligible.update(times_used=models.F('times_used') + 1):
             raise ValidationError('This invitation is no longer available. Request a new code.')
         type(self).objects.filter(pk=self.pk, times_used__gte=models.F('max_uses')).update(is_active=False)
         self.refresh_from_db()
 
     def __str__(self):
-        status = "Active" if self.is_active else "Inactive"
-        return f"{self.code} ({self.times_used}/{self.max_uses} used) - {status}"
+        return f"Invitation #{self.pk} ({self.times_used}/{self.max_uses} used)"
 
     class Meta:
         ordering = ['-created_at']
@@ -366,6 +399,7 @@ def availability_task_visibility_filter(fellow):
         not fellow
         or fellow.role != Fellow.Role.FELLOW
         or not fellow.user.is_active
+        or (fellow.cohort_id and not fellow.cohort.is_active)
     ):
         return models.Q(availability_request__isnull=True)
 
@@ -660,60 +694,79 @@ class AvailabilityRequest(models.Model):
 
     def target_fellows(self):
         """Active fellow accounts who should receive this availability request."""
-        target_fellows = Fellow.objects.filter(
-            role=Fellow.Role.FELLOW,
-            user__is_active=True,
-        )
+        from .task_assignments import active_fellows
+        target_fellows = active_fellows()
         if not self.assign_to_all and self.cohort_id:
             target_fellows = target_fellows.filter(cohort_id=self.cohort_id)
         return target_fellows.select_related('user', 'cohort')
 
     def create_tasks_for_fellows(self, fellow=None):
-        """Reconcile active recipients and task metadata without changing valid submissions."""
+        """Repair one poll, optionally just for the current respondent."""
+        return self.sync_tasks_for_polls(type(self).objects.filter(pk=self.pk), fellow=fellow)
+
+    def task_defaults(self):
+        if self.selected_dates:
+            dates = ', '.join(day.strftime('%b %d') for day in self.candidate_dates())
+        else:
+            dates = f'{self.start_date:%b %d} – {self.end_date:%b %d}'
+        return {
+            'title': f"WhenBound: {self.title}",
+            'description': self.description or f"Submit your availability for {dates}.",
+            'scope': Task.Scope.PERSONAL,
+            'source': Task.Source.UNBOUND,
+            'icon': 'fa-calendar-check',
+            'color': '#00B4D8',
+            'due_date': self.deadline or self.start_date,
+            'due_time': None,
+        }
+
+    @classmethod
+    def sync_tasks_for_polls(cls, polls, *, fellow=None):
+        """Lock in a stable order and fetch submissions and tasks once for the batch."""
         from django.db import transaction
+        from .task_assignments import active_fellows
 
         with transaction.atomic():
-            # Refresh under the same lock used by submissions and schedule edits.
-            poll = type(self).objects.select_for_update().get(pk=self.pk)
-            if not poll.is_active:
+            polls = list(polls.filter(is_active=True).order_by('pk').select_for_update(of=('self',)))
+            if not polls:
                 return []
-            targets = poll.target_fellows()
+            targets = active_fellows().only('id', 'cohort_id')
             if fellow is not None:
                 targets = targets.filter(pk=fellow.pk)
+            if all(p.cohort_id and not p.assign_to_all for p in polls):
+                targets = targets.filter(cohort_id__in={p.cohort_id for p in polls})
             targets = list(targets)
+            submitted = set(AvailabilitySubmission.objects.filter(
+                availability_request__in=polls, fellow__in=targets,
+            ).values_list('availability_request_id', 'fellow_id'))
             existing = {
-                task.assigned_to_id: task
-                for task in poll.tasks.filter(assigned_to__in=targets).order_by('-pk')
+                (task.availability_request_id, task.assigned_to_id): task
+                for task in Task.objects.filter(
+                    availability_request__in=polls, assigned_to__in=targets,
+                ).order_by('-pk')
             }
-            tasks = []
-            new_tasks = []
-            changed_tasks = []
-            if poll.selected_dates:
-                meeting_dates = ', '.join(day.strftime('%b %d') for day in poll.candidate_dates())
-            else:
-                meeting_dates = f'{poll.start_date:%b %d} – {poll.end_date:%b %d}'
-            values = {
-                'title': f"WhenBound: {poll.title}",
-                'description': poll.description or f"Submit your availability for {meeting_dates}.",
-                'scope': Task.Scope.PERSONAL,
-                'source': Task.Source.UNBOUND,
-                'icon': 'fa-calendar-check',
-                'color': '#00B4D8',
-                'due_date': poll.deadline or poll.start_date,
-            }
-            for recipient in targets:
-                fields = {**values, 'cohort_id': recipient.cohort_id}
-                task = existing.get(recipient.pk)
-                if task is None:
-                    task = Task(assigned_to=recipient, availability_request=poll, **fields)
-                    new_tasks.append(task)
-                elif any(getattr(task, name) != value for name, value in fields.items()):
-                    for name, value in fields.items():
-                        setattr(task, name, value)
-                    changed_tasks.append(task)
-                tasks.append(task)
-            Task.objects.bulk_create(new_tasks)
-            Task.objects.bulk_update(changed_tasks, [*values, 'cohort'])
+            tasks, new_tasks, changed_tasks = [], [], []
+            for poll in polls:
+                values = poll.task_defaults()
+                for recipient in targets:
+                    if not poll.assign_to_all and poll.cohort_id and recipient.cohort_id != poll.cohort_id:
+                        continue
+                    pair = (poll.pk, recipient.pk)
+                    fields = {
+                        **values, 'cohort_id': recipient.cohort_id,
+                        'status': Task.Status.COMPLETE if pair in submitted else Task.Status.PENDING,
+                    }
+                    task = existing.get(pair)
+                    if task is None:
+                        task = Task(assigned_to=recipient, availability_request=poll, **fields)
+                        new_tasks.append(task)
+                    elif any(getattr(task, name) != value for name, value in fields.items()):
+                        for name, value in fields.items():
+                            setattr(task, name, value)
+                        changed_tasks.append(task)
+                    tasks.append(task)
+            Task.objects.bulk_create(new_tasks, batch_size=500)
+            Task.objects.bulk_update(changed_tasks, [*values, 'cohort', 'status'], batch_size=250)
             return tasks
 
     def __str__(self):
@@ -864,6 +917,16 @@ class FellowBadge(models.Model):
     earned = models.BooleanField(default=False)
     progress = models.PositiveIntegerField(default=0)
     earned_at = models.DateTimeField(null=True, blank=True)
+
+    def save(self, *args, **kwargs):
+        if self.earned:
+            self.earned_at = self.earned_at or timezone.now()
+            self.progress = 100
+        else:
+            self.earned_at = None
+        if kwargs.get('update_fields') and 'earned' in kwargs['update_fields']:
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'earned_at', 'progress'}
+        super().save(*args, **kwargs)
 
     def __str__(self):
         status = "✓ Earned" if self.earned else f"{self.progress}%"

@@ -11,12 +11,12 @@
 {% block object-tools-items %}
   {% if not is_popup %}
     {% if grouped_tasks %}
-      <li><a href="{% url 'admin:fellows_task_all_registrations' %}">All registrations</a></li>
+      <li><a href="{% url 'admin:fellows_task_all_registrations' %}{{ list_query }}">All registrations</a></li>
       {% if perms.fellows.view_bulktaskassignment or perms.fellows.change_bulktaskassignment %}
         <li><a href="{% url 'admin:fellows_bulktaskassignment_changelist' %}">Manage bulk assignments</a></li>
       {% endif %}
     {% else %}
-      <li><a href="{% url 'admin:fellows_task_changelist' %}">Back to assignments</a></li>
+      <li><a href="{% url 'admin:fellows_task_changelist' %}{{ list_query }}">Back to assignments</a></li>
     {% endif %}
     {% if group_kind == 'bulk' and perms.fellows.change_bulktaskassignment %}
       <li><a href="{% url 'admin:fellows_bulktaskassignment_change' group_reference %}">Edit assignment</a></li>
@@ -34,24 +34,64 @@
 {% endblock %}
 
 {% block result_list %}
+  {% if list_query %}
+    <p>{% for chip in filter_chips %}<span class="filter-chip">{{ chip }}</span>{% endfor %}
+      <a href="{{ request.path }}">Show all {% if group_kind %}{{ full_count }} registrations{% else %}results{% endif %}</a>
+    </p>
+  {% endif %}
+  {% if group_kind == 'bulk' %}
+    <p>Removing a registration excludes the recipient until restored. Restoration starts with a new pending task.
+    {% if perms.fellows.delete_bulktaskassignment and perms.fellows.delete_task %}Delete for everyone removes all {{ full_count }} registrations, including completed work, regardless of filters.{% endif %}</p>
+    {% if exclusions %}
+      <details class="coordinator-panel"><summary>Excluded recipients ({{ exclusions|length }})</summary>
+      {% for item in exclusions %}
+        <p>{{ item.fellow|default:item.cohort }}
+        {% if has_add_permission %}<button type="submit" class="button" name="restore" value="{{ item.pk }}">Restore registration</button>{% endif %}</p>
+      {% endfor %}
+      </details>
+    {% endif %}
+  {% endif %}
   {% if group_kind == 'matching' %}
     <p>These records share a title, description, scope and due date. Review the recipients before using “Delete selected tasks”.</p>
   {% endif %}
   {% if can_prepare_task_drafts and not is_popup %}
-    <p><button type="submit" class="button" name="prepare_overdue_task_drafts" value="1"
-      data-task-draft-action>Email about overdue tasks</button></p>
+    <div class="selection-tools">
+      <button type="submit" class="button" name="prepare_overdue_task_drafts" value="1"
+        data-task-draft-action title="Email about overdue tasks">Prepare overdue drafts</button>
+      {% if request.GET.source__exact != 'unbound' %}
+      <label data-self-option><input type="checkbox" name="include_self" value="1"{% if request.GET.source__exact == 'self' %} checked disabled{% endif %}> Include self-created tasks</label>
+      {% endif %}
+      <span data-draft-scope>Applies to all matching pages. Review in your mail app before sending.</span>
+    </div>
   {% endif %}
   {% if grouped_tasks %}
+    {% if empty_assignments %}
+    <section class="coordinator-panel">
+      <h2>Assignments without registrations</h2>
+      {% for item in empty_assignments %}
+        <p><a href="{% url 'admin:fellows_task_registrations' 'bulk' item.pk %}">{{ item.title }}</a> ·
+        {% if item.exclusions %}{{ item.exclusions }} excluded · {% endif %}
+        {% if not item.assign_to_future %}Future assignment paused{% elif item.exclusions %}Waiting for new recipients{% else %}Waiting for first recipient{% endif %}</p>
+      {% endfor %}
+      {% if more_empty_assignments %}<a href="{% url 'admin:fellows_bulktaskassignment_changelist' %}">Showing 50. Browse all bulk assignments</a>{% endif %}
+    </section>
+    {% endif %}
     {% if cl.result_list %}
     <div class="results">
-      <table id="result_list" aria-label="Task assignments">
-        <thead><tr><th scope="col">Assignment</th><th scope="col">Source</th><th scope="col">Registrations</th><th scope="col">Complete</th><th scope="col">Due date</th></tr></thead>
+      <table id="result_list" class="assignment-list" aria-label="Task assignments">
+        <thead><tr><th scope="col">Assignment</th><th scope="col">Source</th><th scope="col">Progress</th><th scope="col">Due date</th></tr></thead>
         <tbody>
           {% for group in cl.result_list %}
           <tr>
-            <th scope="row"><a href="{% url 'admin:fellows_task_registrations' group.kind group.parent_id|default:group.first_task %}">{{ group.label }}</a></th>
-            <td>{% if group.kind == 'bulk' %}Bulk assignment #{{ group.parent_id }}{% elif group.kind == 'poll' %}WhenBound #{{ group.parent_id }}{% elif group.kind == 'matching' %}UNbound · unlinked{% else %}Self-created{% endif %}</td>
-            <td>{{ group.registrations }}</td><td>{{ group.completed }} / {{ group.registrations }}</td><td>{{ group.deadline|default:"—" }}</td>
+            <th scope="row"><a href="{% url 'admin:fellows_task_registrations' group.kind group.parent_id|default:group.first_task %}{{ list_query }}">{{ group.label }}</a>
+              {% if group.paused %}<div>Future assignment paused</div>{% endif %}
+              {% if has_add_permission and group.kind == 'bulk' or has_add_permission and group.kind == 'matching' %}
+                <div class="copy-work"><a href="{% url 'admin:fellows_task_assign' %}?copy={{ group.first_task }}">Duplicate as draft</a></div>
+              {% endif %}
+            </th>
+            <td data-label="Source">{% if group.kind == 'bulk' %}Bulk assignment #{{ group.parent_id }}{% elif group.kind == 'poll' %}WhenBound #{{ group.parent_id }}{% elif group.kind == 'matching' %}UNbound · unlinked{% else %}Self-created{% endif %}</td>
+            <td data-label="Progress">{{ group.completed }} / {{ group.registrations }} complete</td>
+            <td data-label="Due date">{{ group.deadline|default:"—" }}</td>
           </tr>
           {% endfor %}
         </tbody>

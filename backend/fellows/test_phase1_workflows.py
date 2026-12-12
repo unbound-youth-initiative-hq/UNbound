@@ -109,7 +109,9 @@ class PhaseOneWorkflowTests(TestCase):
         now = datetime.combine(self.today, time(10), tzinfo=ZoneInfo('America/Monterrey'))
         url = reverse('admin:fellows_task_changelist') + f'?cohort__id__exact={self.cohort.pk}'
         with patch('fellows.admin.timezone.localtime', return_value=now):
-            response = self.admin_post(url, {'prepare_overdue_task_drafts': '1'})
+            # Personal work now requires explicit inclusion for overdue drafts.
+            self.assertEqual(self.admin_post(url, {'prepare_overdue_task_drafts': '1'}).context['drafts'], [])
+            response = self.admin_post(url, {'prepare_overdue_task_drafts': '1', 'include_self': '1'})
         self.assertContains(response, 'Overdue task email drafts')
         self.assertEqual(response.context['back_url'], url)
         self.assertEqual(len(response.context['drafts']), 2)

@@ -1,0 +1,18 @@
+{% extends "admin/change_list.html" %}
+{% block object-tools-items %}
+{% if perms.fellows.view_cohortdrivelink or perms.fellows.change_cohortdrivelink %}
+<li><a href="{% url 'admin:fellows_cohortdrivelink_changelist' %}">Cohort links and pins</a></li>
+{% endif %}
+{{ block.super }}
+{% endblock %}
+{% block result_list %}
+{% if visible_links != None %}
+<section class="coordinator-panel">
+  <h2>Published cohort links and pins</h2>
+  {% for link in visible_links %}
+    <p><a href="{% url 'admin:fellows_cohortdrivelink_change' link.pk %}">{{ link.title }}</a> · {{ link.pinned_by|default:"Coordinator" }}</p>
+  {% empty %}<p>No individual cohort links or pins.</p>{% endfor %}
+</section>
+{% endif %}
+{{ block.super }}
+{% endblock %}

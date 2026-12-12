@@ -10,7 +10,9 @@ BULK_TASK_EDIT_FIELDS = ('title', 'description', 'due_date', 'icon')
 
 
 def active_fellows():
-    return Fellow.objects.filter(role=Fellow.Role.FELLOW, user__is_active=True)
+    return Fellow.objects.filter(
+        Q(cohort__isnull=True) | Q(cohort__is_active=True), role=Fellow.Role.FELLOW, user__is_active=True,
+    )
 
 
 def assignment_task_fields(assignment):
@@ -33,41 +35,46 @@ def update_assignment_tasks(assignment, changed_fields):
         Task.objects.filter(bulk_recipient__assignment=assignment).update(**values, updated_at=timezone.now())
 
 
-@transaction.atomic
-def assign_recipient(assignment, *, fellow=None, cohort_id=None):
-    recipient, created = BulkTaskRecipient.objects.get_or_create(
-        assignment=assignment, fellow=fellow, cohort_id=cohort_id,
-    )
-    if not created:
-        return None
-    team = fellow is None
-    recipient.task = Task.objects.create(
-        **assignment_task_fields(assignment),
-        color=assignment.color or ('#00B4D8' if team else '#e0a009'),
-        source=Task.Source.UNBOUND, scope=Task.Scope.TEAM if team else Task.Scope.PERSONAL,
-        assigned_to=fellow, cohort_id=cohort_id if team else fellow.cohort_id,
-    )
-    recipient.save(update_fields=['task'])
-    return recipient.task
+def create_registrations(recipients):
+    """Insert new tasks and their receipts together while holding the parent locks.
+
+    Callers exclude every existing receipt, including deliberate exclusions.
+    Database uniqueness is the final safeguard against overlapping enrollments.
+    """
+    tasks = []
+    for receipt in recipients:
+        assignment = receipt.assignment
+        team = receipt.cohort_id is not None
+        task = Task(
+            **assignment_task_fields(assignment),
+            color=assignment.color or ('#00B4D8' if team else '#e0a009'),
+            source=Task.Source.UNBOUND, scope=Task.Scope.TEAM if team else Task.Scope.PERSONAL,
+            assigned_to_id=receipt.fellow_id, cohort_id=receipt.cohort_id if team else receipt.fellow.cohort_id,
+        )
+        tasks.append(task)
+    Task.objects.bulk_create(tasks, batch_size=500)
+    for receipt, task in zip(recipients, tasks):
+        receipt.task = task
+    BulkTaskRecipient.objects.bulk_create(recipients, batch_size=500)
+    return tasks
 
 
 def assign_current_recipients(assignment):
-    fellows = active_fellows().order_by('pk')
+    fellows = active_fellows().only('pk', 'cohort_id').order_by('pk')
     receipts = assignment.recipients.all()
-    records = []
     if assignment.audience == BulkTaskAssignment.Audience.ALL_TEAM:
         cohorts = Cohort.objects.filter(
             Exists(fellows.filter(cohort_id=OuterRef('pk'))),
             ~Exists(receipts.filter(cohort_id=OuterRef('pk'))),
         ).order_by('pk')
-        for cohort_id in cohorts.values_list('pk', flat=True):
-            records.append(assign_recipient(assignment, cohort_id=cohort_id))
+        recipients = [BulkTaskRecipient(assignment=assignment, cohort_id=pk)
+                      for pk in cohorts.values_list('pk', flat=True)]
     else:
         if assignment.cohort_id:
             fellows = fellows.filter(cohort_id=assignment.cohort_id)
-        for fellow in fellows.filter(~Exists(receipts.filter(fellow_id=OuterRef('pk')))):
-            records.append(assign_recipient(assignment, fellow=fellow))
-    return [task for task in records if task is not None]
+        recipients = [BulkTaskRecipient(assignment=assignment, fellow=fellow)
+                      for fellow in fellows.filter(~Exists(receipts.filter(fellow_id=OuterRef('pk'))))]
+    return create_registrations(recipients)
 
 
 @transaction.atomic
@@ -82,6 +89,13 @@ def sync_fellow_assignments(fellow_id):
     fellow = active_fellows().filter(pk=fellow_id).first()
     if not fellow:
         return
+    from .models import AvailabilityRequest
+    # Enroll on membership change, even if the fellow never opens Meeting Hub.
+    polls = AvailabilityRequest.objects.filter(
+        Q(assign_to_all=True) | Q(cohort_id=fellow.cohort_id) | Q(cohort__isnull=True),
+        is_active=True,
+    )
+    AvailabilityRequest.sync_tasks_for_polls(polls, fellow=fellow)
     audience = BulkTaskAssignment.Audience
     audience_match = Q(audience=audience.ALL_INDIVIDUAL)
     recipient_match = Q(fellow=fellow)
@@ -91,11 +105,18 @@ def sync_fellow_assignments(fellow_id):
         recipient_match |= Q(cohort_id=fellow.cohort_id)
     recipients = BulkTaskRecipient.objects.filter(assignment_id=OuterRef('pk')).filter(recipient_match)
     assignments = BulkTaskAssignment.objects.filter(audience_match, ~Exists(recipients), assign_to_future=True)
-    for assignment in assignments.order_by('pk').select_for_update():
-        if assignment.audience == audience.ALL_TEAM:
-            assign_recipient(assignment, cohort_id=fellow.cohort_id)
-        else:
-            assign_recipient(assignment, fellow=fellow)
+    # A different new member of the same team may have just committed a receipt
+    # while we waited for the parent. Recheck eligibility after acquiring locks.
+    locked = list(assignments.order_by('pk').select_for_update())
+    if locked:
+        claimed = set(BulkTaskRecipient.objects.filter(
+            recipient_match, assignment__in=locked,
+        ).values_list('assignment_id', flat=True))
+        create_registrations([
+            BulkTaskRecipient(assignment=assignment, cohort_id=fellow.cohort_id)
+            if assignment.audience == audience.ALL_TEAM else BulkTaskRecipient(assignment=assignment, fellow=fellow)
+            for assignment in locked if assignment.pk not in claimed
+        ])
 
 
 @transaction.atomic
@@ -112,7 +133,8 @@ def publish_bulk_assignment(*, submission_id=None, attachment=None, **details):
         attachment.assignment = assignment
         attachment.save()
     # Catch an enrollment that committed while the new assignment was still invisible.
-    transaction.on_commit(lambda: sync_assignment(assignment.pk), robust=True)
+    if assignment.assign_to_future:
+        transaction.on_commit(lambda: sync_assignment(assignment.pk), robust=True)
     return assignment, tasks
 
 

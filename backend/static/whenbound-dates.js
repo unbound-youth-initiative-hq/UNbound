@@ -15,7 +15,31 @@ document.addEventListener('DOMContentLoaded', () => {
   const status = document.createElement('span');
   status.setAttribute('role', 'status');
   controls.append(picker, ' ', add, ' ', status);
-  dates.before(controls);
+  const picks = document.createElement('p');
+  picks.className = 'date-picks';
+  dates.before(controls, picks);
+
+  function preview() {
+    picks.replaceChildren();
+    for (const value of [...new Set(dates.value.split(/\s+/).filter(Boolean))].sort()) {
+      const date = new Date(value + 'T12:00:00');
+      if (Number.isNaN(date.getTime())) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = date.toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'}) + ' ×';
+      button.setAttribute('aria-label', 'Remove ' + value);
+      button.addEventListener('click', () => {
+        dates.value = dates.value.split(/\s+/).filter(day => day !== value).join('\n');
+        dates.dispatchEvent(new Event('input', {bubbles: true}));
+        status.textContent = 'Removed ' + value + '.';
+        picker.focus();
+      });
+      picks.append(button);
+    }
+  }
+  dates.addEventListener('input', preview);
+  window.addEventListener('pageshow', preview);
+  preview();
 
   add.addEventListener('click', () => {
     if (!picker.value) {
@@ -30,6 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     selected.push(picker.value);
     dates.value = selected.sort().join('\n');
+    dates.dispatchEvent(new Event('input', {bubbles: true}));
     status.textContent = `Added ${picker.value}.`;
     picker.value = '';
     picker.focus();

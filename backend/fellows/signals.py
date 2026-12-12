@@ -1,10 +1,27 @@
 from django.conf import settings
 from django.db import transaction
-from django.db.models.signals import post_save
+from django.db.models.deletion import ProtectedError
+from django.db.models.signals import post_save, pre_delete
 from django.dispatch import receiver
 
-from .models import Fellow
+from .models import AvailabilityRequest, Badge, Cohort, Fellow, InviteCode, Phase
 from .task_assignments import sync_fellow_assignments
+
+
+@receiver(pre_delete, sender=Cohort)
+def protect_cohort_audience(sender, instance, using, **kwargs):
+    # SET_NULL would turn a specifically targeted record into an untargeted one.
+    invites = InviteCode.objects.using(using).filter(cohort=instance, is_active=True)
+    polls = AvailabilityRequest.objects.using(using).filter(cohort=instance, assign_to_all=False)
+    if invites.exists() or polls.exists():
+        raise ProtectedError('Disable invitations and reassign targeted polls before deleting.', [*invites, *polls])
+
+
+@receiver(pre_delete, sender=Phase)
+def protect_phase_rules(sender, instance, using, **kwargs):
+    rules = Badge.objects.using(using).filter(required_phase=instance.name)
+    if rules.exists():
+        raise ProtectedError('Reassign the badge rules first.', list(rules))
 
 
 @receiver(post_save, sender=Fellow)

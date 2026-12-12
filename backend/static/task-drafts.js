@@ -26,3 +26,47 @@ document.querySelectorAll('[data-email-draft]').forEach(draft => {
     });
   }
 });
+
+const draftTools = document.querySelector('[data-draft-tools]');
+if (draftTools) {
+  const key = 'unbound.draft.' + draftTools.dataset.draftTools;
+  const subject = draftTools.querySelector('[data-subject-template]');
+  const intro = draftTools.querySelector('[data-draft-intro]');
+  const status = draftTools.querySelector('[role="status"]');
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (saved) [subject.value, intro.value] = saved;
+  } catch { status.textContent = 'Browser storage unavailable.'; }
+
+  draftTools.querySelector('[data-save-template]').onclick = () => {
+    try {
+      localStorage.setItem(key, JSON.stringify([subject.value, intro.value]));
+      status.textContent = 'Template saved in this browser.';
+    } catch { status.textContent = 'Template could not be saved.'; }
+  };
+  draftTools.querySelector('[data-clear-template]').onclick = () => {
+    try {
+      localStorage.removeItem(key);
+      subject.value = intro.value = '';
+      status.textContent = 'Saved template cleared.';
+    } catch { status.textContent = 'Browser storage unavailable.'; }
+  };
+  draftTools.querySelector('[data-apply-template]').onclick = () => {
+    document.querySelectorAll('[data-email-draft]').forEach(draft => {
+      const personalize = text => text.trim().replaceAll('{name}', () => draft.dataset.recipient);
+      const title = draft.querySelector('[data-draft-subject]');
+      const body = draft.querySelector('[data-draft-body]');
+      const previous = draft.dataset.lastIntro || '';
+      const next = personalize(intro.value);
+      const pos = body.value.indexOf('\n\n') + 2;
+      const split = pos > 1 ? pos : 0;
+      const rest = body.value.slice(split);
+      const skip = previous && rest.startsWith(previous) ? previous.length : 0;
+      draft.dataset.lastIntro = next ? next + '\n\n' : '';
+      body.value = body.value.slice(0, split) + draft.dataset.lastIntro + rest.slice(skip);
+      if (subject.value.trim()) title.value = personalize(subject.value);
+      body.dispatchEvent(new Event('input'));
+    });
+    status.textContent = 'Drafts updated. Review before sending.';
+  };
+}

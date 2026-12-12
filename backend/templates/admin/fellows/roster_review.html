@@ -1,0 +1,25 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="{{ action }}">
+  {% for person in people %}<input type="hidden" name="{{ checkbox }}" value="{{ person.pk }}">{% endfor %}
+  {{ form.as_p }}
+  {% if selected %}
+    <input type="hidden" name="snapshot" value="{{ snapshot }}">
+    <p>{% if award %}Existing awards keep their original date.{% else %}New assignments and polls will follow the destination cohort. Existing personal tasks and completed work remain on each profile.{% endif %}</p>
+  {% endif %}
+  <table>
+    <caption>{{ people|length }} selected</caption>
+    <thead><tr><th>Fellow</th><th>Current cohort</th>{% if selected %}<th>{% if award %}Badges{% else %}Destination{% endif %}</th>{% endif %}</tr></thead>
+    <tbody>{% for person in people %}
+      <tr><td>{{ person }}</td><td>{{ person.cohort|default:"Unassigned" }}</td>{% if selected %}<td>{{ selected|join:", " }}</td>{% endif %}</tr>
+    {% endfor %}</tbody>
+  </table>
+  <div class="submit-row">
+    {% if selected and not form.errors %}<input type="submit" name="apply" value="Confirm changes" class="default">{% endif %}
+    <input type="submit" name="review" value="Review selection">
+    <a href="{{ request.get_full_path }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

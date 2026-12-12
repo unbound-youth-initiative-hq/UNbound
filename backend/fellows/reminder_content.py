@@ -9,7 +9,9 @@ from django.core.validators import validate_email
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Fellow, Task, availability_task_visibility_filter
+from .models import Task, availability_task_visibility_filter
+from .task_assignments import active_fellows
+from .coordinator import incomplete_tasks, member_name
 
 
 def verified_google_addresses(selected):
@@ -36,10 +38,7 @@ def pending_tasks_for_fellow(fellow):
     if fellow.cohort_id:
         task_filter |= Q(scope=Task.Scope.TEAM, cohort_id=fellow.cohort_id)
     tasks = list(
-        Task.objects.filter(
-            task_filter,
-            status__in=[Task.Status.PENDING, Task.Status.IN_PROGRESS],
-        ).filter(
+        incomplete_tasks(Task.objects.filter(task_filter)).filter(
             availability_task_visibility_filter(fellow)
         ).select_related("availability_request").distinct()
     )
@@ -107,10 +106,7 @@ def assignment_check_in(recipient, tasks, *, now=None, assignment='assignment'):
 
 
 def incomplete_reminder_tasks(queryset):
-    return queryset.filter(
-        Q(availability_request__isnull=True) | Q(availability_request__is_active=True),
-        status__in=[Task.Status.PENDING, Task.Status.IN_PROGRESS],
-    )
+    return incomplete_tasks(queryset)
 
 
 def make_draft(label, addresses, subject, body):
@@ -142,19 +138,17 @@ def task_reminder_drafts(queryset, *, now):
             continue
         (team_tasks if team else personal_tasks)[recipient_id].append(task)
 
-    fellows = Fellow.objects.filter(
+    fellows = active_fellows().filter(
         Q(pk__in=personal_tasks) | Q(cohort_id__in=team_tasks),
-        role=Fellow.Role.FELLOW,
-        user__is_active=True,
     ).select_related('user').order_by('user__last_name', 'user__first_name', 'pk')
     addresses = verified_google_addresses(fellows)
     cohort_addresses = defaultdict(list)
     drafts = []
-    skipped = 0
+    skipped = []
     for fellow in fellows:
         address = addresses.get(fellow.user_id)
         if not address:
-            skipped += 1
+            skipped.append(member_name(fellow))
             continue
         if fellow.pk in personal_tasks:
             drafts.append(make_draft(

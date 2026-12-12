@@ -1,2 +1,8 @@
 {% extends "admin/base_site.html" %}
-{% block extrahead %}{{ block.super }}{% include "favicon.html" %}{% endblock %}
+{% load static %}
+{% block extrahead %}{{ block.super }}{% include "favicon.html" %}
+{% if user.is_staff %}
+<link rel="stylesheet" href="{% static 'coordinator.css' %}">
+<script src="{% static 'coordinator.js' %}" defer></script>
+{% endif %}
+{% endblock %}
