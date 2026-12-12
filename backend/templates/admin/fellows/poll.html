@@ -1,0 +1,30 @@
+{% extends "admin/change_form.html" %}
+{% block object-tools-items %}
+{% if original and has_add_permission %}<li><a href="{% url 'admin:fellows_availabilityrequest_add' %}?copy={{ original.pk }}">Duplicate as draft</a></li>{% endif %}
+{{ block.super }}
+{% endblock %}
+{% block form_top %}
+{{ block.super }}
+{% if add and request.GET.copy %}<p>Unsaved copy. Choose new recipients and dates, then check Is active to publish.</p>{% endif %}
+{% endblock %}
+{% block after_field_sets %}
+{{ block.super }}
+{{ recipient_counts|json_script:"poll-counts" }}
+{% if summary %}
+<section class="module coordinator-panel">
+  <h2>Responses and suggested times</h2>
+  <p>Opened {{ original.created_at|date:"M j, Y" }} · {{ summary.responded|length }} of {{ summary.count }} responded. All-busy submissions count.</p>
+  <p><strong>Responded</strong> · {{ summary.responded|join:", "|default:"None yet" }}</p>
+  <p><strong>Waiting</strong> · {{ summary.pending|join:", "|default:"Everyone has responded" }}</p>
+  {% if summary.historical %}<details><summary>Past recipients with responses</summary><p>{{ summary.historical|join:", " }}</p></details>{% endif %}
+  {% if original.is_active %}
+    <h3>Best one-hour slots in Monterrey time</h3>
+    {% for slot in summary.slots %}
+      <p>{{ slot.date|date:"D, M j" }} · {{ slot.hour|stringformat:"02d" }}:00 · {{ slot.total }} of {{ summary.count }} available
+      {% if perms.fellows.add_confirmedmeeting %}<a href="{% url 'admin:fellows_confirmedmeeting_add' %}?poll={{ original.pk }}&amp;slot={{ slot.date|date:'Y-m-d' }}T{{ slot.hour|stringformat:'02d' }}:00">Create meeting</a>{% endif %}</p>
+    {% empty %}<p>No available times in submitted responses yet.</p>{% endfor %}
+    {% if original.assign_to_all %}<p>These totals include all eligible fellows. Choose the meeting cohort on the next screen.</p>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

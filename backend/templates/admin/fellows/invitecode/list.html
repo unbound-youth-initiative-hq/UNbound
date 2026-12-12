@@ -1,0 +1,19 @@
+{% extends "admin/change_list.html" %}
+{% block object-tools-items %}
+{% if has_add_permission %}
+<li><a href="{% url 'admin:fellows_invitecode_generate' %}" class="addlink">Generate invitations</a></li>
+<li><a href="{% url 'admin:fellows_invitecode_add' %}">Advanced single code</a></li>
+{% endif %}
+{% endblock %}
+{% block search %}
+{% if batch_codes %}
+<section class="coordinator-panel">
+  <h2>Available codes from this batch</h2>
+  <textarea rows="4" readonly id="invite-copy" aria-label="New invitation codes">{% for code in batch_codes %}{{ code }}{% if not forloop.last %}
+{% endif %}{% endfor %}</textarea>
+  <button type="button" class="button" data-copy="invite-copy">Copy this batch</button>
+  <span role="status"></span>
+</section>
+{% endif %}
+{{ block.super }}
+{% endblock %}

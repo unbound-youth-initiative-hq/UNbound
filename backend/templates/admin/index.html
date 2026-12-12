@@ -6,63 +6,94 @@
   <link rel="stylesheet" href="{% static 'coordinator-home.css' %}">
 {% endblock %}
 
+{% block coltype %}colM{% endblock %}
+{% block content_title %}{% endblock %}
+{% block sidebar %}
+<details class="coordinator-records">
+  <summary>My recent changes</summary>
+  {{ block.super }}
+</details>
+{% endblock %}
 {% block content %}
 {% coordinator_counts request.user as counts %}
 {% with p=perms.fellows %}
 <section class="coordinator-home" aria-labelledby="coordinator-heading">
-  <h2 id="coordinator-heading">Coordinator workspace</h2>
-  {% if p.view_task or p.change_task or p.view_availabilityrequest or p.change_availabilityrequest %}
+  <h1 id="coordinator-heading">Coordinator workspace</h1>
+  {% if counts %}
     <div class="coordinator-overview">
       {% if p.view_task or p.change_task %}
-        <a class="coordinator-summary" href="{% url 'admin:fellows_task_changelist' %}?deadline=overdue">
+        <a class="coordinator-summary" href="{% url 'admin:fellows_task_changelist' %}?deadline=overdue&amp;source__exact=unbound">
           <strong>{{ counts.overdue }}</strong><span>Overdue assignments</span>
+          <small>{{ counts.registrations }} UNbound registration{{ counts.registrations|pluralize }}</small>
         </a>
       {% endif %}
       {% if p.view_availabilityrequest or p.change_availabilityrequest %}
         <a class="coordinator-summary" href="{% url 'admin:fellows_availabilityrequest_changelist' %}?is_active__exact=1">
           <strong>{{ counts.open_polls }}</strong><span>Active WhenBound polls</span>
         </a>
+        {% if counts.waiting %}<a class="coordinator-summary" href="{% url 'admin:fellows_availabilityrequest_changelist' %}?is_active__exact=1&amp;responses=waiting">
+          <strong>{{ counts.waiting }}</strong><span>Polls awaiting responses</span>
+        </a>{% endif %}
+      {% endif %}
+      {% if p.view_fellow or p.change_fellow %}
+        <a class="coordinator-summary" href="{% url 'admin:fellows_fellow_changelist' %}?role__exact=fellow&amp;cohort__isnull=True">
+          <strong>{{ counts.unassigned }}</strong><span>Unassigned fellows</span>
+        </a>
+      {% endif %}
+      {% if p.view_invitecode or p.change_invitecode %}
+        <a class="coordinator-summary" href="{% url 'admin:fellows_invitecode_changelist' %}?state=available">
+          <strong>{{ counts.available }}</strong><span>Available codes</span>
+        </a>
       {% endif %}
     </div>
   {% endif %}
+  <section class="coordinator-card" data-saved-user="{{ request.user.pk }}" hidden>
+    <h3>My shortcuts</h3>
+    <ul>{% for app in available_apps %}{% if app.app_label == 'fellows' %}{% for model in app.models %}{% if model.admin_url %}
+      <li hidden data-allowed="{{ model.admin_url }}"></li>
+    {% endif %}{% endfor %}{% endif %}{% endfor %}</ul>
+  </section>
+  <h2>Quick actions</h2>
   <div class="coordinator-groups">
     {% if p.add_task or p.view_task or p.change_task %}
       <section class="coordinator-card">
         <h3>Assignments</h3>
         <ul>
-          {% if p.add_task %}<li><a href="{% url 'admin:fellows_task_assign' %}">Assign work</a></li>{% endif %}
+          {% if p.add_task %}<li class="create"><a href="{% url 'admin:fellows_task_assign' %}">Assign work</a></li>{% endif %}
           {% if p.view_task or p.change_task %}<li><a href="{% url 'admin:fellows_task_changelist' %}">Manage assignments{% if p.change_fellow %} and email drafts{% endif %}</a></li>{% endif %}
         </ul>
       </section>
     {% endif %}
-    {% if p.add_availabilityrequest or p.view_availabilityrequest or p.change_availabilityrequest or p.view_confirmedmeeting or p.add_confirmedmeeting %}
+    {% if p.add_availabilityrequest or p.view_availabilityrequest or p.change_availabilityrequest or p.view_confirmedmeeting or p.add_confirmedmeeting or p.change_confirmedmeeting %}
       <section class="coordinator-card">
         <h3>Scheduling</h3>
         <ul>
-          {% if p.add_availabilityrequest %}<li><a href="{% url 'admin:fellows_availabilityrequest_add' %}">Open a WhenBound poll</a></li>{% endif %}
+          {% if p.add_availabilityrequest %}<li class="create"><a href="{% url 'admin:fellows_availabilityrequest_add' %}">Open a WhenBound poll</a></li>{% endif %}
           {% if p.view_availabilityrequest or p.change_availabilityrequest %}<li><a href="{% url 'admin:fellows_availabilityrequest_changelist' %}">Manage WhenBound polls</a></li>{% endif %}
           {% if p.add_confirmedmeeting %}<li><a href="{% url 'admin:fellows_confirmedmeeting_add' %}">Publish a confirmed meeting</a></li>{% endif %}
-          {% if p.view_confirmedmeeting %}<li><a href="{% url 'admin:fellows_confirmedmeeting_changelist' %}">Confirmed meetings</a></li>{% endif %}
+          {% if p.view_confirmedmeeting or p.change_confirmedmeeting %}<li><a href="{% url 'admin:fellows_confirmedmeeting_changelist' %}">Confirmed meetings</a></li>{% endif %}
         </ul>
       </section>
     {% endif %}
-    {% if p.view_fellow or p.change_fellow or p.view_cohort or p.add_invitecode %}
+    {% if p.view_fellow or p.change_fellow or p.view_cohort or p.change_cohort or p.add_invitecode or p.view_invitecode or p.change_invitecode or p.view_badge or p.change_badge %}
       <section class="coordinator-card">
         <h3>Fellows and cohorts</h3>
         <ul>
+          {% if p.add_invitecode %}<li class="create"><a href="{% url 'admin:fellows_invitecode_generate' %}">Generate invitations</a></li>{% endif %}
           {% if p.view_fellow or p.change_fellow %}<li><a href="{% url 'admin:fellows_fellow_changelist' %}">Fellows and awards</a></li>{% endif %}
-          {% if p.view_cohort %}<li><a href="{% url 'admin:fellows_cohort_changelist' %}">Cohort projects and phases</a></li>{% endif %}
-          {% if p.add_invitecode %}<li><a href="{% url 'admin:fellows_invitecode_generate' %}">Generate invitations</a></li>{% endif %}
+          {% if p.view_cohort or p.change_cohort %}<li><a href="{% url 'admin:fellows_cohort_changelist' %}">Cohort projects and phases</a></li>{% endif %}
+          {% if p.view_invitecode or p.change_invitecode %}<li><a href="{% url 'admin:fellows_invitecode_changelist' %}">Manage invitation codes</a></li>{% endif %}
+          {% if p.view_badge or p.change_badge %}<li><a href="{% url 'admin:fellows_badge_changelist' %}">Badge rules and artwork</a></li>{% endif %}
         </ul>
       </section>
     {% endif %}
-    {% if p.add_shareddriveresource or p.view_shareddriveresource or p.view_cohort %}
+    {% if p.add_shareddriveresource or p.view_shareddriveresource or p.change_shareddriveresource or p.view_cohortdrivelink or p.change_cohortdrivelink %}
       <section class="coordinator-card">
         <h3>Resources</h3>
         <ul>
-          {% if p.add_shareddriveresource %}<li><a href="{% url 'admin:fellows_shareddriveresource_add' %}">Publish a resource</a></li>{% endif %}
-          {% if p.view_shareddriveresource %}<li><a href="{% url 'admin:fellows_shareddriveresource_changelist' %}">Manage resources</a></li>{% endif %}
-          {% if p.view_cohort %}<li><a href="{% url 'admin:fellows_cohort_changelist' %}">Manage cohort resources and pins</a></li>{% endif %}
+          {% if p.add_shareddriveresource %}<li class="create"><a href="{% url 'admin:fellows_shareddriveresource_add' %}">Publish a resource</a></li>{% endif %}
+          {% if p.view_shareddriveresource or p.change_shareddriveresource %}<li><a href="{% url 'admin:fellows_shareddriveresource_changelist' %}">Manage resources</a></li>{% endif %}
+          {% if p.view_cohortdrivelink or p.change_cohortdrivelink %}<li><a href="{% url 'admin:fellows_cohortdrivelink_changelist' %}">Manage cohort resources and pins</a></li>{% endif %}
         </ul>
       </section>
     {% endif %}

@@ -2,10 +2,26 @@
 {% load static %}
 
 {% block content %}
-  {% if skipped %}<p>Skipped {{ skipped }} fellow{{ skipped|pluralize }} without a verified Google address.</p>{% endif %}
-  {% if drafts %}<p>If your mail app cannot open a long draft, copy the address, subject and message into a new email.</p>{% endif %}
+  {% if skipped %}<p>Skipped {{ skipped }} fellow{{ skipped|pluralize }} without a verified Google address. {{ skipped_names|join:", " }}</p>{% endif %}
+  {% if drafts %}
+  <section class="coordinator-panel">
+    <h2>{{ drafts|length }} draft{{ drafts|pluralize }} ready for review</h2>
+    <p>Team recipients see each other's addresses in To. Opening a draft does not send it or record delivery in Admin.</p>
+    <details class="coordinator-form" data-draft-tools="{{ request.user.pk }}">
+      <summary>Customize all drafts</summary>
+      <label>Subject override <input type="text" data-subject-template placeholder="Keep individual subjects"></label>
+      <label>Introduction after the greeting <textarea rows="3" data-draft-intro></textarea></label>
+      <p>Use {name} for the fellow or cohort. Applying keeps your other message edits.</p>
+      <button class="button" type="button" data-apply-template>Apply to all drafts</button>
+      <button class="button" type="button" data-save-template>Save as my template in this browser</button>
+      <button class="button" type="button" data-clear-template>Clear saved template</button>
+      <span role="status"></span>
+    </details>
+    <p>If your mail app cannot open a long draft, copy its fields into a new email.</p>
+  </section>
+  {% endif %}
   {% for draft in drafts %}
-    <details class="module" style="padding:12px;margin-bottom:12px" data-email-draft{% if drafts|length == 1 %} open{% endif %}>
+    <details class="module" style="padding:12px;margin-bottom:12px" data-email-draft data-recipient="{{ draft.label }}"{% if drafts|length == 1 %} open{% endif %}>
       <summary><strong>{{ draft.label }}</strong> · {{ draft.address }}</summary>
       <p>
         <label for="draft-to-{{ forloop.counter }}">To</label><br>

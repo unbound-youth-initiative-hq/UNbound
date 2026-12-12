@@ -87,15 +87,16 @@ def dashboard_view(request, drive=False):
     if fellow is None:
         return redirect('register_code')
     pin_form = DrivePinForm()
+    active_cohort = bool(fellow.cohort_id and fellow.cohort.is_active)
     if drive and request.method == 'POST':
-        if fellow.cohort_id is None:
+        if not active_cohort:
             raise DjangoPermissionDenied
         pin_form = DrivePinForm(request.POST)
         if pin_form.is_valid():
             with transaction.atomic():
                 # Serialize retries from this fellow and check their current cohort.
                 member = Fellow.objects.select_for_update().get(pk=fellow.pk)
-                if member.cohort_id != fellow.cohort_id:
+                if member.cohort_id != fellow.cohort_id or not member.cohort.is_active:
                     raise DjangoPermissionDenied
                 _, created = CohortDriveLink.objects.get_or_create(
                     cohort_id=member.cohort_id,
@@ -106,20 +107,18 @@ def dashboard_view(request, drive=False):
             messages.success(request, 'Pinned to your cohort.' if created else 'You’ve already pinned this link.')
             return redirect('dashboard-drive')
 
-    links = CohortDriveLink.objects.filter(cohort_id=fellow.cohort_id, is_published=True)
+    links = CohortDriveLink.objects.none()
     shared_resources = SharedDriveResource.objects.none()
-    if fellow.cohort_id:
-        shared_resources = SharedDriveResource.objects.filter(is_published=True).filter(
-            Q(audience=SharedDriveResource.Audience.ALL)
-            | Q(audience=SharedDriveResource.Audience.SELECTED, cohorts=fellow.cohort_id)
-        ).distinct()
+    if active_cohort:
+        links = CohortDriveLink.objects.filter(cohort_id=fellow.cohort_id, is_published=True)
+        shared_resources = SharedDriveResource.visible_in(fellow.cohort_id)
     return render(request, 'fellow-dashboard.html', {
         'google_account': google_account_details(request.user),
         'google_integrations_enabled': settings.GOOGLE_INTEGRATIONS_ENABLED,
         'drive_links': [*shared_resources, *links.filter(pinned_by__isnull=True)],
         'drive_pins': links.filter(pinned_by__isnull=False).order_by('-pk'),
         'drive_active': drive,
-        'drive_pin_form': pin_form if fellow.cohort_id else None,
+        'drive_pin_form': pin_form if active_cohort else None,
         'fellow_id': fellow.pk,
         'confirmed_meetings': confirmed_meetings_for(fellow).filter(ends_at__gt=timezone.now()),
         'accent_palette': fellow.accent_palette,
@@ -681,7 +680,8 @@ class MeetingAvailabilityViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Fellow profile missing.'}, status=status.HTTP_400_BAD_REQUEST)
 
         fellow = request.user.fellow_profile
-        if fellow.role != Fellow.Role.FELLOW or not request.user.is_active:
+        if (fellow.role != Fellow.Role.FELLOW or not request.user.is_active
+                or (fellow.cohort_id and not fellow.cohort.is_active)):
             return Response({'status': 'success', 'requests': []})
 
         qs = AvailabilityRequest.objects.filter(is_active=True)
@@ -690,13 +690,26 @@ class MeetingAvailabilityViewSet(viewsets.ModelViewSet):
         else:
             qs = qs.filter(Q(assign_to_all=True) | Q(cohort__isnull=True))
 
+        from django.db.models import Exists, OuterRef, Subquery
+        registration = Task.objects.filter(assigned_to=fellow, availability_request_id=OuterRef('pk'))
+        qs = qs.annotate(
+            submitted=Exists(fellow.availability_submissions.filter(availability_request_id=OuterRef('pk'))),
+            registration_id=Subquery(registration.values('pk')[:1]),
+            registered_cohort=Subquery(registration.values('cohort_id')[:1]),
+            filled=Count('availability_slots', filter=Q(
+                availability_slots__fellow=fellow, availability_slots__is_available=True,
+            )),
+        )
         meetings = list(qs.order_by('-created_at'))
-        existing = dict(Task.objects.filter(
-            assigned_to=fellow, availability_request__in=meetings,
-        ).values_list('availability_request_id', 'cohort_id'))
-        for meeting in meetings:
-            if meeting.pk not in existing or existing[meeting.pk] != fellow.cohort_id:
-                meeting.create_tasks_for_fellows(fellow=fellow)
+        missing = [m.pk for m in meetings if m.registration_id is None or m.registered_cohort != fellow.cohort_id]
+        if missing:
+            repaired = AvailabilityRequest.sync_tasks_for_polls(
+                AvailabilityRequest.objects.filter(pk__in=missing), fellow=fellow,
+            )
+            ids = {task.availability_request_id: task.pk for task in repaired}
+            for meeting in meetings:
+                if meeting.pk in ids:
+                    meeting.registration_id = ids[meeting.pk]
         serializer = AvailabilityRequestSerializer(meetings, many=True, context={'request': request})
         return Response({'status': 'success', 'requests': serializer.data})
 
@@ -789,10 +802,7 @@ class MeetingAvailabilityViewSet(viewsets.ModelViewSet):
 
         if avail_request:
             tz = ZoneInfo(settings.TIME_ZONE)
-            active_fellows = Fellow.objects.filter(
-                role=Fellow.Role.FELLOW,
-                user__is_active=True,
-            ).select_related('user')
+            active_fellows = avail_request.target_fellows()
             if not avail_request.assign_to_all and avail_request.cohort_id:
                 cohort_fellows = avail_request.target_fellows()
             elif fellow.cohort_id:

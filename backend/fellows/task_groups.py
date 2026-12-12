@@ -29,6 +29,7 @@ def assignment_groups(tasks):
         first_task=Min('pk'),
         label=Coalesce(Max('bulk_recipient__assignment__title'), Max('title')),
         deadline=Max('due_date'), registrations=Count('pk'),
+        paused=Count('bulk_recipient', filter=Q(bulk_recipient__assignment__assign_to_future=False)),
         completed=Count('pk', filter=Q(status=Task.Status.COMPLETE)), latest=Max('created_at'),
     ).order_by('-latest', 'first_task')
 

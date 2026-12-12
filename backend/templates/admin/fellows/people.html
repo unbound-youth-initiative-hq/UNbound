@@ -1,0 +1,8 @@
+{% extends "admin/change_list.html" %}
+{% block result_list %}
+<div class="selection-tools" data-selection-tools hidden>
+  <button class="button" type="button" data-action="assign_cohort">Assign to cohort</button>
+  <button class="button" type="button" data-action="award_badges">Award badges</button>
+</div>
+{{ block.super }}
+{% endblock %}

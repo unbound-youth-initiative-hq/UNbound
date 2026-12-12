@@ -155,6 +155,8 @@ class AvailabilityRequestSerializer(serializers.ModelSerializer):
         return localized_poll_days(obj, fellow.meeting_timezone)
 
     def get_is_completed(self, obj):
+        if hasattr(obj, 'submitted'):
+            return obj.submitted
         request = self.context.get('request')
         if not request or not hasattr(request.user, 'fellow_profile'):
             return False
@@ -162,6 +164,8 @@ class AvailabilityRequestSerializer(serializers.ModelSerializer):
         return obj.submissions.filter(fellow=fellow).exists()
 
     def get_task_id(self, obj):
+        if hasattr(obj, 'registration_id'):
+            return obj.registration_id
         request = self.context.get('request')
         if not request or not hasattr(request.user, 'fellow_profile'):
             return None
@@ -175,6 +179,8 @@ class AvailabilityRequestSerializer(serializers.ModelSerializer):
         return days * hours
 
     def get_filled_slots_count(self, obj):
+        if hasattr(obj, 'filled'):
+            return obj.filled
         request = self.context.get('request')
         if not request or not hasattr(request.user, 'fellow_profile'):
             return 0

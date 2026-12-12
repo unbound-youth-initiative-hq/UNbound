@@ -36,7 +36,7 @@ def _progress(fellow):
     )
     phase = ''
     if Badge.TriggerType.PROJECT_PHASE in rules and fellow.cohort_id:
-        phase = fellow.cohort.current_phase.lower()
+        phase = fellow.cohort.current_phase
 
     new_records = []
     changed_records = []
@@ -50,12 +50,13 @@ def _progress(fellow):
         if was_earned:
             progress = 100
         elif badge['trigger_type'] == Badge.TriggerType.TASK_COUNT:
-            progress = int(min(1, completed / max(1, badge['required_task_count'])) * 100)
+            threshold = badge['required_task_count']
+            progress = int(min(1, completed / threshold) * 100) if threshold else 0
         elif badge['trigger_type'] == Badge.TriggerType.AVAILABILITY:
             progress = 100 if submitted else 0
         elif badge['trigger_type'] == Badge.TriggerType.PROJECT_PHASE:
-            required = badge['required_phase'].lower()
-            progress = 100 if required and required in phase else 0
+            required = badge['required_phase']
+            progress = 100 if required and required == phase else 0
         else:
             progress = 0
 
