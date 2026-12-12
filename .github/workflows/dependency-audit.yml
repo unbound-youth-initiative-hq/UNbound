@@ -1,0 +1,74 @@
+name: UNbound update audit
+
+on:
+  schedule:
+    # Monday at 09:17 in Monterrey.
+    - cron: '17 15 * * 1'
+  workflow_dispatch:
+  # Verify the scheduled job immediately when this workflow changes on main.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/dependency-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Check dependencies and Python patch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # main hosts the public site. The Django release and its PR checks live on basic-launch.
+      - name: Check out the launch dependencies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/basic-launch
+          persist-credentials: false
+          sparse-checkout: backend/requirements.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Set up the latest available Python 3.14 patch
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          check-latest: true
+
+      - name: Audit resolved dependencies
+        shell: bash
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pip-audit==2.10.1
+          report_dir="$(mktemp -d)"
+          if ! python -m pip install --quiet --disable-pip-version-check \
+              --target "$report_dir/dependencies" --requirement backend/requirements.txt >"$report_dir/install.log" 2>&1; then
+            echo '::error::Could not resolve and install the launch requirements. Reproduce the install in a temporary environment to review the error.'
+            exit 1
+          fi
+          # Keep package, version, advisory ID and fix columns visible in Actions.
+          # Let pip-audit fail the job on findings or an incomplete scan.
+          python -m pip_audit --strict --path "$report_dir/dependencies" --format columns
+
+      - name: Compare the recorded Render runtime
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        env:
+          RENDER_PYTHON_VERSION: ${{ vars.UNBOUND_RENDER_PYTHON_VERSION }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import sys
+
+          deployed = os.environ["RENDER_PYTHON_VERSION"]
+          if not re.fullmatch(r"3\.14\.\d+", deployed):
+              print("::error::Set UNBOUND_RENDER_PYTHON_VERSION to the exact Python 3.14 patch from the live Render build.")
+              sys.exit(1)
+
+          latest = sys.version_info[:3]
+          if tuple(map(int, deployed.split("."))) < latest:
+              patch = ".".join(map(str, latest))
+              print(f"::error::Python {patch} is available. Review the release, test it on Render, and update the recorded version after deploying.")
+              sys.exit(1)
+          print("The recorded Render Python is current for the 3.14 series available in GitHub Actions.")
+          PY
