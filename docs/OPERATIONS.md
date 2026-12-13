@@ -46,11 +46,25 @@ If the email button is missing from **Tasks**, the coordinator needs permission 
 
 ## Badges and fellowship ranks
 
-For manual milestones, select people in **Fellows and awards**, choose **Award badges**, select the badges, review and confirm. Existing awards keep their dates. You can also open one profile and mark an award **Earned**. Progress and award dates are calculated automatically. A task-count rule requires at least one completion. Phase rules match the exact phase and follow its name if it changes. To change the milestone itself, open **Badges** and edit its name, artwork, earning rule, or XP reward. Coordinators can choose one of the 15 supplied illustrations or upload a custom image.
+For a first run in a separate test environment, follow the [badge testing checklist](BADGE_TESTING.md). Existing badge rules stay in effect after migration.
 
-Under **Related task or resource**, choose a task, a bulk assignment, or an HTTPS resource URL. A bulk assignment opens each fellow’s own task registration if they have one. Resource links are visible on the badge before it is earned. An existing description ending in a plain HTTPS link automatically displays that link as **Related resource**.
+**Set up the catalog.** Open **Badge rules and artwork**, select the badges you want to change and choose **Preview suggested fellowship rules**. Check the instructions and confirm. Only recognized manual badges with a suggestion will change. The preview preserves custom instructions, award dates, artwork, links and XP values. You can edit each rule and its instructions individually. Choose one of the 15 supplied illustrations or upload your own image.
 
-Mission Control and Milestones show the fellow’s rank from their earned badge count. Their cohort’s **Current phase** is managed under **Cohort projects and phases**.
+| To recognize | What to do |
+| --- | --- |
+| First attendance | After a published meeting starts, open **Confirmed meetings → Take attendance**. Check the people present and save. The first save records absences too and freezes that meeting’s roster. Click the count to correct the roll. A WhenBound response only records availability. |
+| A specific UNbound assignment | Set **Specific UNbound assignment completed** for automatic credit or **Specific UNbound assignment approved** for staff review. Link the individual task or the original bulk assignment. Only new completions count. A shared task automatically credits every active fellow in the cohort under the completion rule. Use approval to choose participants. |
+| Evidence | Fellows choose **Submit evidence** in **Milestones**, write a short explanation and optionally include an HTTPS link. For BINGO, check the form responses independently before approving. |
+| Help for another project | The helper shares **My nomination code** with a fellow in another cohort. The other fellow chooses **Nominate a fellow** and describes the help received. The code lasts 30 days. Staff see the submission. The nominee sees coordinator feedback. |
+| An individual or group award | Select people in **Fellows and awards → Award badges**, choose the badges, add optional feedback, review and confirm. You can also open one profile and mark a badge **Earned**. Existing awards keep their dates and feedback. |
+
+**Review submissions.** Open **Badges awaiting review** on Home or **Badge reviews and history**. Review the work, uncheck anyone who did not participate, and select **Approve selected**. Only recipients see approval feedback. **Request changes** requires a reason that all candidates can read. For a nomination, the nominee can ask for a new submission. For an assignment, reopen the task and mark it complete again when ready. **Close without award** ends a request without credit. Reopening or deleting a task closes its pending reviews. If a badge rule changes, close obsolete requests before collecting replacements.
+
+**Correct a mistake.** Check the attendance roll or task first. Changing those records keeps previously earned badges intact. To remove an erroneous award, open the fellow’s profile and uncheck **Earned**. If an attendance, task-count, availability or phase condition still holds, the badge will unlock again when progress is calculated.
+
+Under **Related task or resource**, choose a task, a bulk assignment, or an HTTPS resource URL. A bulk assignment opens each fellow’s own registration if they have one. Only the two specific assignment rules use this link to trigger credit or review. A plain HTTPS link at the end of a legacy description appears as **Related resource**. Resource links are visible before the badge is earned. A task-count rule requires at least one completion. Phase rules match the exact phase and follow its name if it changes.
+
+Mission Control and Milestones show the fellow’s rank from their earned badge count. Milestones shows XP, award dates and the number of badges needed for the next available rank. New awards appear in a one-time dashboard notice. Manage the cohort’s **Current phase** separately under **Cohort projects and phases**.
 
 | Earned badges | Fellowship rank |
 | --- | --- |
@@ -58,7 +72,8 @@ Mission Control and Milestones show the fellow’s rank from their earned badge 
 | 1–3 | Explorer • Level 1 |
 | 4–6 | Trailblazer • Level 2 |
 | 7–8 | Visionary • Level 3 |
-| 9 or more | UNbound Legend • Level 4 |
+| 9–11 | UNbound Legend • Level 4 |
+| 12 or more | Constellation • Level 5 |
 
 ## Program records
 

@@ -1,0 +1,23 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p>Only selected manual badges with a suggested rule appear here. Existing awards, custom instructions and shortcuts stay in place.</p>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="suggested_rules">
+  <input type="hidden" name="snapshot" value="{{ snapshot }}">
+  <table>
+    <thead><tr><th>Badge</th><th>New rule</th><th>Instructions for fellows</th></tr></thead>
+    <tbody>
+    {% for badge, rule, hint in plan %}
+      <tr><th><input type="hidden" name="_selected_action" value="{{ badge.pk }}">{{ badge.name }}</th>
+      <td>{{ rule.label }}</td><td>{{ badge.instructions|default:hint }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p>To use a specific assignment instead, open the badge and choose its earning rule and related task or bulk assignment.</p>
+  <div class="submit-row">
+    <input class="default" type="submit" name="apply" value="Apply {{ plan|length }} suggested rule{{ plan|length|pluralize }}">
+    <a href="{% url 'admin:fellows_badge_changelist' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

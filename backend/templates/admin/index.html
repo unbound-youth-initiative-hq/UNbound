@@ -21,6 +21,11 @@
   <h1 id="coordinator-heading">Coordinator workspace</h1>
   {% if counts %}
     <div class="coordinator-overview">
+      {% if counts.reviews %}
+        <a class="coordinator-summary" href="{% url 'admin:fellows_badgereview_changelist' %}?status__exact=pending">
+          <strong>{{ counts.reviews }}</strong><span>Badges awaiting review</span>
+        </a>
+      {% endif %}
       {% if p.view_task or p.change_task %}
         <a class="coordinator-summary" href="{% url 'admin:fellows_task_changelist' %}?deadline=overdue&amp;source__exact=unbound">
           <strong>{{ counts.overdue }}</strong><span>Overdue assignments</span>
@@ -84,6 +89,7 @@
           {% if p.view_cohort or p.change_cohort %}<li><a href="{% url 'admin:fellows_cohort_changelist' %}">Cohort projects and phases</a></li>{% endif %}
           {% if p.view_invitecode or p.change_invitecode %}<li><a href="{% url 'admin:fellows_invitecode_changelist' %}">Manage invitation codes</a></li>{% endif %}
           {% if p.view_badge or p.change_badge %}<li><a href="{% url 'admin:fellows_badge_changelist' %}">Badge rules and artwork</a></li>{% endif %}
+          {% if p.view_badgereview and p.view_fellow and p.view_badge %}<li><a href="{% url 'admin:fellows_badgereview_changelist' %}">Badge reviews and history</a></li>{% endif %}
         </ul>
       </section>
     {% endif %}

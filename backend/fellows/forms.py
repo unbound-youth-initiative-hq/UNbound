@@ -12,7 +12,7 @@ from PIL import Image, UnidentifiedImageError
 from .artwork import TASK_ICONS
 from .models import (
     AvailabilityRequest, Badge, Chapter, Cohort, CohortDriveLink, ConfirmedMeeting, Fellow,
-    InviteCode, SDG, SharedDriveResource, TaskAttachment,
+    InviteCode, SDG, SharedDriveResource, TaskAttachment, validate_resource_url,
 )
 from .meeting_timezones import meeting_timezone_choices
 from .task_assignments import active_fellows
@@ -374,6 +374,19 @@ class ColorForm(forms.ModelForm):
     )
 
 
+class MilestoneSubmissionForm(forms.Form):
+    note = forms.CharField(max_length=1000)
+    evidence_url = forms.CharField(required=False, max_length=2048, validators=[validate_resource_url])
+    code = forms.CharField(required=False, max_length=200)
+
+    def clean_evidence_url(self):
+        from django.core.validators import URLValidator
+        url = self.cleaned_data['evidence_url']
+        if url:
+            URLValidator(schemes=['https'])(url)
+        return url
+
+
 class BadgeAdminForm(ColorForm):
     required_task_count = forms.IntegerField(required=False, min_value=0, initial=0, label='Completed tasks required')
     custom_icon = forms.FileField(required=False, help_text=(
@@ -439,6 +452,8 @@ class MeetingForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         start, end = data.get('starts_at'), data.get('ends_at')
+        if self.instance.pk and 'cohort' in self.changed_data and self.instance.attendance.exists():
+            self.add_error('cohort', 'Attendance has been recorded. Create a new meeting for another cohort.')
         if start and end and start < end and data.get('cohort') and data.get('is_published') and not data.get('confirm_overlap'):
             conflict = ConfirmedMeeting.objects.filter(
                 cohort=data['cohort'], is_published=True, starts_at__lt=end, ends_at__gt=start,
@@ -492,13 +507,20 @@ class CohortForm(forms.ModelForm):
 
 
 class RosterActionForm(forms.Form):
+    feedback = forms.CharField(required=False, max_length=500, label='Message for new recipients',
+                               widget=forms.Textarea(attrs={'rows': 2}))
     cohort = forms.ModelChoiceField(queryset=Cohort.objects.filter(is_active=True), required=False)
     badges = forms.ModelMultipleChoiceField(
-        queryset=Badge.objects.filter(trigger_type=Badge.TriggerType.MANUAL).defer('icon_png'),
+        queryset=Badge.objects.filter(trigger_type__in=[
+            Badge.TriggerType.MANUAL, Badge.TriggerType.EVIDENCE, Badge.TriggerType.ATTENDANCE,
+            Badge.TriggerType.NOMINATION,
+        ]).defer('icon_png'),
         required=False, widget=forms.CheckboxSelectMultiple,
     )
 
     def __init__(self, *args, award=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields.pop('cohort' if award else 'badges')
+        if not award:
+            self.fields.pop('feedback')
         self.fields['badges' if award else 'cohort'].required = True

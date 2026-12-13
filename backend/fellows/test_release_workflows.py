@@ -180,7 +180,8 @@ class ReleaseWorkflowTests(TestCase):
             (1, 'Explorer • Level 1'), (3, 'Explorer • Level 1'),
             (4, 'Trailblazer • Level 2'), (6, 'Trailblazer • Level 2'),
             (7, 'Visionary • Level 3'), (8, 'Visionary • Level 3'),
-            (9, 'UNbound Legend • Level 4'), (12, 'UNbound Legend • Level 4'),
+            (9, 'UNbound Legend • Level 4'), (11, 'UNbound Legend • Level 4'),
+            (12, 'Constellation • Level 5'),
         ):
             with self.subTest(earned_count=earned_count):
                 self.fellow.badges.filter(badge__order__lte=earned_count).update(earned=True)

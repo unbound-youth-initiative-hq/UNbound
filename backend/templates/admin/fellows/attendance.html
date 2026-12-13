@@ -1,0 +1,29 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h2>{{ meeting.title }}</h2>
+<p>{{ meeting.cohort }} · {{ meeting.starts_at|date:"M j, Y · g:i A" }}</p>
+{% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+{% if people %}
+  <p>Check everyone who attended. Saving records the whole roster, including absences. Each fellow can earn a first attendance badge once.</p>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="snapshot" value="{{ snapshot }}">
+    <fieldset class="module aligned">
+      <h2>{{ people|length }} expected</h2>
+      {% for person in people %}
+        <div class="form-row"><label class="vCheckboxLabel">
+          <input type="checkbox" name="present" value="{{ person.pk }}" {% if person.pk in present %}checked{% endif %}>
+          {{ person }}
+        </label></div>
+      {% endfor %}
+    </fieldset>
+    <p><label><input type="checkbox" name="confirm_empty"> Confirm an empty roll if nobody attended</label></p>
+    <p>Corrections update attendance totals. An existing award stays earned unless you remove it on the fellow’s profile.</p>
+    <div class="submit-row"><input type="submit" class="default" value="Save attendance">
+      <a href="{% url 'admin:fellows_confirmedmeeting_changelist' %}">Cancel</a>
+    </div>
+  </form>
+{% else %}
+  <p>No active fellows in this cohort yet.</p>
+{% endif %}
+{% endblock %}

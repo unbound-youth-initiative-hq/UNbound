@@ -1,0 +1,55 @@
+/* Milestones use the fellow's accent palette. */
+.milestone-hint, .milestone-feedback, .nomination-code, #milestoneForm p {
+  font-size: 13px; line-height: 1.5; color: var(--ink-mid); overflow-wrap: anywhere;
+}
+.milestone-hint { margin-top: 5px; font-weight: 600; }
+.milestone-feedback, #milestoneMessage:not(:empty), .nomination-code {
+  margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: var(--accent-soft);
+}
+.milestone-feedback strong { display: block; margin-bottom: 2px; }
+#milestoneMessage:not(:empty) { margin: 0 0 14px; font-size: 14px; }
+.milestone-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.milestone-actions .btn { margin: 0; min-height: 34px; white-space: normal; }
+.badge-status-pill.reviewing { background: #fff1ce; color: #784706; }
+.nomination-code .btn { margin-top: 8px; }
+#milestoneDialog {
+  width: min(460px, calc(100% - 32px)); max-height: calc(100dvh - 40px); margin: auto;
+  border: 1px solid var(--border); border-radius: 20px; background: var(--panel); color: var(--ink);
+  box-shadow: 0 24px 70px #001e3550;
+}
+#milestoneDialog::backdrop { background: #00273c80; backdrop-filter: blur(5px); }
+#milestoneForm { display: grid; gap: 14px; padding: clamp(18px, 5vw, 28px); }
+#milestoneForm h2 { font-size: 20px; }
+#milestoneForm label { font-size: 14px; font-weight: 600; }
+#milestoneForm input, #milestoneForm textarea, .nomination-code input {
+  display: block; width: 100%; margin-top: 6px; font: 400 15px/1.5 var(--sans);
+  color: var(--ink); background: var(--panel); border: 1px solid var(--ink-faint);
+  border-radius: 10px; padding: 10px 12px; resize: vertical;
+}
+#milestoneForm .milestone-actions { justify-content: flex-end; margin: 0; }
+#milestoneForm .milestone-actions .btn { min-height: 42px; }
+#milestoneForm #milestoneError { color: #a02231; }
+#milestoneError:empty, #milestoneForm [hidden], .nomination-code[hidden], .award-notice[hidden] { display: none; }
+.award-notice {
+  position: fixed; z-index: 1100; inset: auto 18px 18px auto; width: min(390px, calc(100% - 36px));
+  display: flex; align-items: center; gap: 14px; background: linear-gradient(130deg, var(--accent-dk), #003249);
+  box-shadow: 0 12px 45px #00324940; color: white; border-radius: 18px; padding: 18px;
+  max-height: 50dvh; overflow-y: auto;
+}
+.award-notice i { color: #ffe29a; font-size: 28px; }
+.award-notice p { margin-top: 4px; line-height: 1.5; font-size: 14px; overflow-wrap: anywhere; }
+.award-notice button { background: transparent; border: 0; color: white; font-size: 24px; cursor: pointer; min-width: 34px; min-height: 38px; margin-left: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .award-notice { animation: award-in .42s ease-out; }
+  .award-notice i { animation: medal-pop .68s ease-out; }
+  @keyframes award-in { from { opacity: 0; transform: translateY(16px); } }
+  @keyframes medal-pop { 0% { transform: scale(.4) rotate(-20deg); } 60% { transform: scale(1.2) rotate(12deg); } }
+}
+@media (max-width: 620px) {
+  #badgesBanner { flex-wrap: wrap; padding: 18px; gap: 14px; }
+  #badgesBanner .banner-ring-box { width: 66px; height: 66px; border-width: 3px; }
+  #badgesBanner .banner-info h2 { font-size: 18px; overflow-wrap: anywhere; }
+  #badgesBanner .banner-info p { font-size: 12px; }
+  .milestone-actions .btn, .nomination-code .btn { min-height: 42px; }
+  #milestoneForm input, #milestoneForm textarea { font-size: 16px; }
+}

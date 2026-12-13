@@ -19,6 +19,7 @@ from .admin_tools import (
     AssignedDirectly, AwaitingResponses, CurrentCohort, InvitationState, PublicationActions, RosterActions, VisibleToCohort,
 )
 from .badges_engine import evaluate_and_sync_badges
+from .milestone_admin import BadgeSetup, MeetingRoster
 from .coordinator import (
     current_registrations, overdue_tasks, poll_counts, poll_summary, receipt, recipient_counts, task_cohort,
 )
@@ -228,7 +229,7 @@ class CohortLinkAdmin(PublicationActions, ResourceAppearanceAdmin, admin.ModelAd
 
 
 @admin.register(ConfirmedMeeting)
-class ConfirmedMeetingAdmin(PublicationActions, admin.ModelAdmin):
+class ConfirmedMeetingAdmin(MeetingRoster, PublicationActions, admin.ModelAdmin):
     form = MeetingForm
     actions = ['unpublish']
     fields = ['cohort', 'title', 'starts_at', 'ends_at', 'meet_url', 'is_published', 'confirm_overlap']
@@ -358,6 +359,7 @@ class InviteCodeAdmin(admin.ModelAdmin):
 
 class FellowBadgeInline(admin.TabularInline):
     model = FellowBadge
+    fields = ['badge', 'earned', 'progress', 'earned_at', 'feedback']
     extra = 0
     readonly_fields = ['progress', 'earned_at']
     can_delete = False
@@ -449,7 +451,7 @@ class FellowAdmin(RosterActions, admin.ModelAdmin):
     inlines = [FellowBadgeInline]
     autocomplete_fields = ['user', 'chapter', 'cohort']
     list_select_related = ['user', 'chapter', 'cohort__phase']
-    readonly_fields = ['xp_points', 'get_current_phase', 'progress_summary']
+    readonly_fields = ['xp_points', 'get_current_phase', 'progress_summary', 'attendance_summary']
     fieldsets = [
         ('Fellow', {'fields': ('user', 'role', 'chapter', 'cohort')}),
         ('Progress', {'fields': ('get_current_phase', 'xp_points', 'progress_summary')}),
@@ -464,10 +466,20 @@ class FellowAdmin(RosterActions, admin.ModelAdmin):
         amounts = visible_tasks(obj).aggregate(total=Count('pk'), done=Count('pk', filter=Q(status='complete')))
         return f"{amounts['done']} of {amounts['total']} tasks complete · {obj.badges.filter(earned=True).count()} badges earned"
 
+    @admin.display(description='Attendance')
+    def attendance_summary(self, obj):
+        if not obj or not obj.pk:
+            return 'Save the fellow first.'
+        roll = obj.attendance.aggregate(total=Count('pk'), present=Count('pk', filter=Q(present=True)))
+        return f"{roll['present']} of {roll['total']} recorded meetings attended"
+
     def get_fieldsets(self, request, obj=None):
-        if request.user.has_perm('fellows.view_task') and request.user.has_perm('fellows.view_fellowbadge'):
-            return self.fieldsets
-        return [self.fieldsets[0], ('Progress', {'fields': ('get_current_phase', 'xp_points')}), self.fieldsets[2]]
+        fields = ['get_current_phase', 'xp_points']
+        if request.user.has_perms(['fellows.view_task', 'fellows.view_fellowbadge']):
+            fields.append('progress_summary')
+        if request.user.has_perm('fellows.view_meetingattendance'):
+            fields.append('attendance_summary')
+        return [self.fieldsets[0], ('Progress', {'fields': fields}), self.fieldsets[2]]
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
@@ -989,7 +1001,7 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
 
 
 @admin.register(Badge)
-class BadgeAdmin(admin.ModelAdmin):
+class BadgeAdmin(BadgeSetup, admin.ModelAdmin):
     form = BadgeAdminForm
     readonly_fields = ['current_artwork']
     search_fields = ['name', 'description']
@@ -1022,10 +1034,11 @@ class BadgeAdmin(admin.ModelAdmin):
     autocomplete_fields = ['related_task', 'related_assignment']
     fieldsets = [
         ('Badge', {'fields': ('name', 'description', 'artwork', 'current_artwork')}),
-        ('How it is earned', {'fields': ('trigger_type', 'required_task_count', 'required_phase')}),
+        ('How it is earned', {'fields': ('trigger_type', 'instructions', 'required_task_count', 'required_phase')}),
         ('Related task or resource', {'fields': ('related_task', 'related_assignment', 'related_url'),
-                                      'classes': ('collapse',),
-                                      'description': 'Optional shortcut only. Linking a task does not award this badge.'}),
+                                      'description': 'Choose the task or bulk assignment for either specific assignment rule. '
+                                      'Only new completions count. Automatic completion credits everyone on a shared task. '
+                                      'Approval lets you choose the participants. For other rules this is an optional shortcut.'}),
         ('Advanced', {'fields': ('xp_reward', 'order', 'color', 'custom_icon', 'remove_custom_icon',
                                  'icon_class', 'slug'), 'classes': ('collapse',)}),
     ]

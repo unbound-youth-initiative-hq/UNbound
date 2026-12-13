@@ -5,16 +5,19 @@ from django.utils import timezone
 from .models import AvailabilitySubmission, Badge, Fellow, FellowBadge, Task
 
 
+RANKS = (
+    (0, 'Pioneer • Level 1'), (1, 'Explorer • Level 1'), (4, 'Trailblazer • Level 2'),
+    (7, 'Visionary • Level 3'), (9, 'UNbound Legend • Level 4'), (12, 'Constellation • Level 5'),
+)
+
+
 def badge_rank_title(earned_count: int) -> str:
-    if earned_count >= 9:
-        return 'UNbound Legend • Level 4'
-    if earned_count >= 7:
-        return 'Visionary • Level 3'
-    if earned_count >= 4:
-        return 'Trailblazer • Level 2'
-    if earned_count >= 1:
-        return 'Explorer • Level 1'
-    return 'Pioneer • Level 1'
+    return next(title for minimum, title in reversed(RANKS) if earned_count >= minimum)
+
+
+def next_badge_rank(earned_count, total):
+    return next(({'title': title, 'remaining': minimum - earned_count}
+                 for minimum, title in RANKS if earned_count < minimum <= total), None)
 
 
 def _progress(fellow):
@@ -34,6 +37,7 @@ def _progress(fellow):
         Badge.TriggerType.AVAILABILITY in rules
         and AvailabilitySubmission.objects.filter(fellow_id=fellow.pk).exists()
     )
+    attended = Badge.TriggerType.ATTENDANCE in rules and fellow.attendance.filter(present=True).exists()
     phase = ''
     if Badge.TriggerType.PROJECT_PHASE in rules and fellow.cohort_id:
         phase = fellow.cohort.current_phase
@@ -54,6 +58,8 @@ def _progress(fellow):
             progress = int(min(1, completed / threshold) * 100) if threshold else 0
         elif badge['trigger_type'] == Badge.TriggerType.AVAILABILITY:
             progress = 100 if submitted else 0
+        elif badge['trigger_type'] == Badge.TriggerType.ATTENDANCE:
+            progress = 100 if attended else 0
         elif badge['trigger_type'] == Badge.TriggerType.PROJECT_PHASE:
             required = badge['required_phase']
             progress = 100 if required and required == phase else 0
