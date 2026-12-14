@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="{% static 'badge-art.css' %}" />
   <link rel="stylesheet" href="{% static 'resource-cards.css' %}" />
   <link rel="stylesheet" href="{% static 'dashboard.css' %}" />
+  <link rel="stylesheet" href="{% static 'milestones.css' %}" />
 </head>
 <body data-google-integrations-enabled="{{ google_integrations_enabled|yesno:'true,false' }}" data-google-connect-url="{% provider_login_url 'google' process='connect' next='/dashboard/' %}" data-accent="{{ accent_palette|default:'ocean' }}">
   <aside class="sidebar" id="sidebar">
@@ -578,6 +579,7 @@
           </div>
         </div>
 
+        <p id="milestoneMessage" role="status"></p>
         <!-- Badges Grid -->
         <div class="badges-grid" id="badgesGrid">
           <div class="loading"><i class="fa-solid fa-spinner fa-spin"></i> Loading milestones...</div>
@@ -586,6 +588,32 @@
     </div>
   </main>
 
+  <aside class="award-notice" id="awardNotice" hidden aria-label="New badges">
+    <i class="fa-solid fa-medal" aria-hidden="true"></i>
+    <div><strong>Milestone unlocked</strong><p role="status"></p></div>
+    <button type="button" aria-label="Dismiss award notification">×</button>
+  </aside>
+  <dialog id="milestoneDialog" aria-labelledby="milestoneTitle">
+    <form id="milestoneForm">
+      <h2 id="milestoneTitle"></h2>
+      <p id="milestonePrompt"></p>
+      <label id="nomineeLabel">Fellow’s nomination code
+        <input name="code" maxlength="200" autocomplete="off" spellcheck="false">
+      </label>
+      <label><span id="milestoneNoteLabel">What did you accomplish?</span>
+        <textarea name="note" rows="4" maxlength="1000" required></textarea>
+      </label>
+      <label>Evidence link (optional)
+        <input name="evidence_url" type="url" maxlength="2048" placeholder="https://" pattern="https://.+">
+      </label>
+      <p>Only coordinators review these details. Share a link they can open and leave out private information.</p>
+      <p role="alert" id="milestoneError"></p>
+      <div class="milestone-actions">
+        <button type="button" class="btn btn-ghost" id="milestoneCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Send for review</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="card task-deadline-dialog" id="taskDeadlineDialog" aria-labelledby="taskDeadlineHeading">
     <form id="taskDeadlineForm">
       <h2 id="taskDeadlineHeading">Edit task details</h2>
@@ -696,6 +724,7 @@
   </div>
 
   <script src="{% static 'dashboard-utils.js' %}"></script>
+  <script src="{% static 'milestones.js' %}"></script>
   <script src="{% static 'dashboard.js' %}"></script>
   <script src="{% static 'resource-preview.js' %}"></script>
 </body>

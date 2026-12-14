@@ -28,6 +28,8 @@ urlpatterns = [
     path('api/google/tasks/', views.GoogleTasksView.as_view(), name='google-tasks'),
     path('api/google/tasks/<str:task_id>/', views.GoogleTaskDetailView.as_view(), name='google-task-detail'),
     path('api/badges/', views.BadgesAPIView.as_view(), name='badges-api'),
+    path('api/badges/celebrate/', views.BadgeCelebrationView.as_view(), name='badge-celebration'),
+    path('api/badges/<int:pk>/submit/', views.BadgeSubmissionView.as_view(), name='badge-submit'),
     path('api/cohort/sdgs/', views.CohortSDGsAPIView.as_view(), name='cohort-sdgs-api'),
     path('api/', include(router.urls)),
     

@@ -843,6 +843,11 @@ class Badge(models.Model):
         PROJECT_PHASE = 'project_phase', 'Project Phase Reached'
         AVAILABILITY = 'availability', 'Meeting Availability Synced'
         MANUAL = 'manual', 'Manual / Admin Awarded'
+        ATTENDANCE = 'attendance', 'First confirmed meeting attended'
+        COMPLETION = 'completion', 'Specific UNbound assignment completed'
+        APPROVAL = 'approval', 'Specific UNbound assignment approved'
+        EVIDENCE = 'evidence', 'Evidence approved by a coordinator'
+        NOMINATION = 'nomination', 'Peer nomination approved by a coordinator'
 
     name = models.CharField(max_length=100)
     slug = models.SlugField(max_length=100, unique=True, blank=True)
@@ -870,11 +875,22 @@ class Badge(models.Model):
     required_task_count = models.PositiveIntegerField(default=0, help_text="Number of completed tasks required to unlock.")
     required_phase = models.CharField(max_length=50, blank=True, help_text="Phase required for a project-phase award.")
     xp_reward = models.PositiveIntegerField(default=100, help_text="XP awarded when badge is earned.")
+    instructions = models.CharField(
+        max_length=300, blank=True, default='', db_default='',
+        help_text='Optional instructions for fellows, such as which evidence to submit.',
+    )
 
     def clean(self):
         super().clean()
         if sum(bool(destination) for destination in (self.related_task_id, self.related_assignment_id, self.related_url)) > 1:
             raise ValidationError('Choose one badge destination: a task, a bulk assignment, or a resource URL.')
+        if self.trigger_type in (self.TriggerType.COMPLETION, self.TriggerType.APPROVAL):
+            if not (self.related_task_id or self.related_assignment_id):
+                raise ValidationError('Select the UNbound task or bulk assignment that earns this badge.')
+            if self.related_task_id and (
+                self.related_task.source != Task.Source.UNBOUND or self.related_task.availability_request_id
+            ):
+                raise ValidationError('Select a regular UNbound assignment. Polls use the availability rule.')
 
     def display_description_and_url(self):
         """Show a plain HTTPS link at the end of a legacy description as a resource."""
@@ -917,6 +933,9 @@ class FellowBadge(models.Model):
     earned = models.BooleanField(default=False)
     progress = models.PositiveIntegerField(default=0)
     earned_at = models.DateTimeField(null=True, blank=True)
+    announced = models.BooleanField(default=False, db_default=False, editable=False)
+    feedback = models.CharField(max_length=500, blank=True, default='', db_default='',
+                                help_text='Shown to the fellow when awarded.')
 
     def save(self, *args, **kwargs):
         if self.earned:
@@ -924,8 +943,10 @@ class FellowBadge(models.Model):
             self.progress = 100
         else:
             self.earned_at = None
+            self.announced = False
+            self.feedback = ''
         if kwargs.get('update_fields') and 'earned' in kwargs['update_fields']:
-            kwargs['update_fields'] = set(kwargs['update_fields']) | {'earned_at', 'progress'}
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'earned_at', 'progress', 'announced', 'feedback'}
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -934,6 +955,52 @@ class FellowBadge(models.Model):
 
     class Meta:
         unique_together = ['fellow', 'badge']
+
+
+class MeetingAttendance(models.Model):
+    meeting = models.ForeignKey(ConfirmedMeeting, on_delete=models.CASCADE, related_name='attendance')
+    fellow = models.ForeignKey(Fellow, on_delete=models.CASCADE, related_name='attendance')
+    present = models.BooleanField()
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    recorded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['meeting', 'fellow'], name='one_meeting_attendance_per_fellow'),
+        ]
+
+
+class BadgeReview(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending review'
+        APPROVED = 'approved', 'Approved'
+        RETURNED = 'returned', 'Changes requested'
+        CLOSED = 'closed', 'Closed'
+
+    badge = models.ForeignKey(Badge, on_delete=models.CASCADE, related_name='reviews')
+    kind = models.CharField(max_length=20, choices=Badge.TriggerType.choices)
+    task = models.ForeignKey(Task, null=True, on_delete=models.SET_NULL, related_name='badge_reviews')
+    # Capture who did the work. A later transfer must never add a new participant.
+    candidates = models.ManyToManyField(Fellow, related_name='badge_reviews')
+    recipients = models.ManyToManyField(Fellow, related_name='+')
+    submitted_by = models.ForeignKey(Fellow, null=True, on_delete=models.SET_NULL, related_name='+')
+    note = models.CharField(max_length=1000, blank=True)
+    evidence_url = models.URLField(max_length=2048, blank=True, validators=[validate_resource_url])
+    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
+    feedback = models.CharField(max_length=500, blank=True)
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    decided_at = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(fields=['badge', 'task'], condition=models.Q(status='pending'),
+                                    name='one_pending_review_per_badge_task'),
+        ]
+
+    def __str__(self):
+        return f'{self.badge} · {self.get_status_display()}'
 
 
 class ReminderBatch(models.Model):

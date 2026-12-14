@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.core.exceptions import PermissionDenied as DjangoPermissionDenied, ValidationError as FormError
 from django.db import DatabaseError, connection, transaction
 from django.db.models import BooleanField, Case, Count, F, Prefetch, Q, Value, When
 from django.http import HttpResponse, JsonResponse
@@ -40,14 +40,15 @@ from .google_api import (
 from .artwork import TASK_ICONS
 from .meeting_timezones import meeting_timezone_choices
 from .models import (
-    MeetingAvailability, Task, Fellow, Badge, FellowBadge, InviteCode, SDG, Cohort, CohortDriveLink,
+    MeetingAvailability, Task, Fellow, Badge, BadgeReview, FellowBadge, InviteCode, SDG, Cohort, CohortDriveLink,
     AvailabilityRequest, ConfirmedMeeting, Phase, SharedDriveResource, availability_task_visibility_filter,
 )
 from .calendar_export import meeting_calendar
-from .forms import DrivePinForm, TaskAttachmentForm
+from .forms import DrivePinForm, TaskAttachmentForm, MilestoneSubmissionForm
 from .resource_appearance import RESOURCE_PREVIEW_OPTIONS
 from .serializers import MeetingAvailabilitySerializer, TaskSerializer, AvailabilityRequestSerializer
-from .badges_engine import badge_rank_title, evaluate_and_sync_badges
+from .badges_engine import badge_rank_title, evaluate_and_sync_badges, next_badge_rank
+from .milestones import nomination_code, request_review, unlock_hint
 
 
 @never_cache
@@ -486,6 +487,42 @@ def visible_tasks(fellow):
     return Task.objects.filter(audience, availability_task_visibility_filter(fellow))
 
 
+class BadgeSubmissionView(APIView):
+    def post(self, request, pk):
+        fellow = getattr(request.user, 'fellow_profile', None)
+        if not fellow:
+            raise PermissionDenied('A fellow profile is required.')
+        if not isinstance(request.data, dict) or any(
+            not isinstance(request.data.get(field, ''), str) for field in MilestoneSubmissionForm.base_fields
+        ):
+            raise ValidationError({'detail': 'Submit the form using text fields.'})
+        form = MilestoneSubmissionForm(request.data)
+        if not form.is_valid():
+            raise ValidationError(dict(form.errors))
+        try:
+            request_review(fellow, pk, **form.cleaned_data)
+        except Badge.DoesNotExist:
+            return Response({'detail': 'Badge not found.'}, status=404)
+        except FormError as exc:
+            raise ValidationError({'detail': exc.messages[0]})
+        return Response({'status': 'pending'}, status=201)
+
+
+class BadgeCelebrationView(APIView):
+    @transaction.atomic
+    def post(self, request):
+        # Claim notices once across tabs and devices, never on an ordinary GET.
+        fellow = get_object_or_404(Fellow.objects.select_for_update(), user=request.user)
+        awards = list(fellow.badges.filter(earned=True, announced=False).values(
+            'pk', 'badge__name', 'badge__xp_reward',
+        ).order_by('earned_at', 'pk'))
+        if awards:
+            fellow.badges.filter(pk__in=[a['pk'] for a in awards]).update(announced=True)
+        return Response({'awards': [
+            {'name': a['badge__name'], 'xp': a['badge__xp_reward']} for a in awards
+        ]})
+
+
 class BadgesAPIView(APIView):
     def get(self, request, *args, **kwargs):
         if not hasattr(request.user, 'fellow_profile'):
@@ -514,11 +551,22 @@ class BadgesAPIView(APIView):
             if assignment_id:
                 assignment_tasks.setdefault(assignment_id, task_id)
 
+        reviews = {}
+        # A nominee never receives the author's identity, notes or evidence.
+        for item in fellow.badge_reviews.values('badge_id', 'kind', 'status', 'feedback'):
+            reviews.setdefault(item['badge_id'], item)
         badges_data = []
         for fb in fellow_badges:
             b = fb.badge
             description, related_url = b.display_description_and_url()
             task_id = b.related_task_id if b.related_task_id in visible_ids else assignment_tasks.get(b.related_assignment_id)
+            review = reviews.get(b.pk)
+            if review and review['kind'] != b.trigger_type:
+                review = None
+            review_status = review['status'] if review and not fb.earned else ''
+            feedback = fb.feedback if fb.earned else ''
+            if review_status == BadgeReview.Status.RETURNED:
+                feedback = review['feedback']
             badges_data.append({
                 'id': b.id,
                 'name': b.name,
@@ -532,11 +580,21 @@ class BadgesAPIView(APIView):
                 'earned': fb.earned,
                 'progress': fb.progress,
                 'earned_at': fb.earned_at,
+                'xp_reward': b.xp_reward,
+                'instructions': b.instructions or unlock_hint(b),
+                'rule': b.trigger_type,
+                'review_status': review_status,
+                'feedback': feedback,
             })
 
         return Response({
             'status': 'success',
             'level_title': badge_rank_title(earned_count),
+            'next_rank': next_badge_rank(earned_count, total_count),
+            'new_awards': any(fb.earned and not fb.announced for fb in fellow_badges),
+            'nomination_code': nomination_code(fellow) if fellow.cohort_id and fellow.role == Fellow.Role.FELLOW
+                                and any(fb.badge.trigger_type == Badge.TriggerType.NOMINATION for fb in fellow_badges)
+                                else '',
             'earned_count': earned_count,
             'total_count': total_count,
             'xp_points': fellow.xp_points,
@@ -602,7 +660,10 @@ class TaskViewSet(viewsets.ModelViewSet):
             if was_complete != (task.status == Task.Status.COMPLETE):
                 self._refresh_task_progress(task)
         self._sync_google_mirrors(task)
-        return Response(serializer.data)
+        data = serializer.data
+        if not was_complete and task.status == Task.Status.COMPLETE:
+            data['new_awards'] = request.user.fellow_profile.badges.filter(earned=True, announced=False).exists()
+        return Response(data)
 
     def perform_destroy(self, instance):
         if not instance.can_manage(self.request.user):
@@ -1128,6 +1189,7 @@ class DashboardOverviewAPIView(APIView):
                 'earned_badges': earned_badges,
                 'total_badges': total_badges,
                 'level_name': badge_rank_title(earned_badges),
+                'new_awards': fellow.badges.filter(earned=True, announced=False).exists(),
                 'completion_pct': completion_pct,
             },
             'sdgs': sdgs_data

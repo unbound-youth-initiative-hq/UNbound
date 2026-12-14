@@ -23,10 +23,11 @@ document.addEventListener('DOMContentLoaded', () => {
     notice.addEventListener('focusout', schedule);
     schedule();
   });
-  const { escapeHtml, safeUrl, safeColor, safeIcon, taskIconForeground, percentage, recordId, readJsonResponse, taskCardsMarkup, badgeLinkMarkup, phaseRoadmapMarkup, formatTaskTime, adjacentAvailabilitySlot, availabilityDateBands } = window.UNboundUI;
+  const { escapeHtml, safeUrl, safeColor, safeIcon, taskIconForeground, percentage, recordId, readJsonResponse, taskCardsMarkup, phaseRoadmapMarkup, formatTaskTime, adjacentAvailabilitySlot, availabilityDateBands } = window.UNboundUI;
 
   /* The portal's CSRF secret belongs to its session, independently of Admin. */
   const csrftoken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+  const milestones = window.UNboundMilestones.setup(csrftoken, loadBadges);
 
   /* ---------- Mobile navigation drawer ---------- */
   const sidebar = document.getElementById('sidebar');
@@ -231,6 +232,7 @@ document.addEventListener('DOMContentLoaded', () => {
           document.getElementById('dashBadgesEarned').textContent = data.stats.earned_badges;
           document.getElementById('dashBadgesTotal').textContent = data.stats.total_badges;
           document.getElementById('dashLevelName').textContent = data.stats.level_name;
+          milestones.celebrate(data.stats.new_awards);
           document.getElementById('dashCompletionPct').textContent = `${percentage(data.stats.completion_pct)}%`;
           document.getElementById('dashCompletionFill').style.width = `${percentage(data.stats.completion_pct)}%`;
 
@@ -675,8 +677,9 @@ document.addEventListener('DOMContentLoaded', () => {
       body: JSON.stringify({ status })
     })
       .then(readJsonResponse)
-      .then(() => {
+      .then(data => {
         loadTasks();
+        milestones.celebrate(data.new_awards);
       })
       .catch(error => { alert(error.message || 'Failed to update task status.'); loadTasks(); });
   };
@@ -1900,7 +1903,8 @@ document.addEventListener('DOMContentLoaded', () => {
           if (numEl) numEl.textContent = data.earned_count;
           if (totalEl) totalEl.textContent = data.total_count;
           if (titleEl) titleEl.textContent = data.level_title;
-          if (subEl) subEl.textContent = `You've earned ${data.earned_count} badges and ${data.xp_points} XP. Complete milestones to unlock new ranks.`;
+          if (subEl) subEl.textContent = window.UNboundMilestones.rankSummary(data);
+          milestones.update(data);
 
           const pct = data.total_count > 0 ? Math.round((data.earned_count / data.total_count) * 100) : 0;
           if (fillEl) {
@@ -1924,6 +1928,10 @@ document.addEventListener('DOMContentLoaded', () => {
             let statusMarkup;
             if (b.earned) {
               statusMarkup = '<div class="badge-status-pill earned"><i class="fa-solid fa-check"></i> EARNED</div>';
+            } else if (b.review_status === 'pending') {
+              statusMarkup = '<div class="badge-status-pill reviewing">Pending review</div>';
+            } else if (b.review_status === 'returned') {
+              statusMarkup = '<div class="badge-status-pill reviewing">Needs changes</div>';
             } else if (b.progress > 0) {
               const progress = percentage(b.progress);
               statusMarkup = `
@@ -1948,7 +1956,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="badge-copy">
                   <div class="badge-title">${escapeHtml(b.name)}</div>
                   ${b.description ? `<div class="badge-desc">${escapeHtml(b.description)}</div>` : ''}
-                  ${badgeLinkMarkup(b)}
+                  ${window.UNboundMilestones.badgeDetails(b, data.nomination_code)}
                 </div>
                 <div class="badge-progress-column">${statusMarkup}</div>
               </div>

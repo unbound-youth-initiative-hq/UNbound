@@ -11,7 +11,8 @@ from django.utils import timezone
 from .badges_engine import evaluate_and_sync_badges
 from .coordinator import task_cohort
 from .forms import RosterActionForm
-from .models import Cohort, Fellow, FellowBadge, InviteCode, SharedDriveResource
+from .milestones import award as grant_badge
+from .models import Cohort, Fellow, InviteCode, SharedDriveResource
 
 
 class InvitationState(admin.SimpleListFilter):
@@ -128,6 +129,8 @@ class RosterActions:
         if form.is_valid():
             selected = list(form.cleaned_data['badges']) if award else [form.cleaned_data['cohort']]
             state = [request.user.pk, action, [[f.pk, f.cohort_id] for f in people], [obj.pk for obj in selected]]
+            if award:
+                state.append(form.cleaned_data['feedback'])
             snapshot = signing.dumps(state, salt='roster-review', compress=True)
             if 'apply' in request.POST:
                 try:
@@ -138,21 +141,19 @@ class RosterActions:
                     form.add_error(None, 'Selection changed or preview expired. Review the updated list.')
                 else:
                     changed = 0
-                    for fellow in people:
-                        if award:
-                            for badge in selected:
-                                record, _ = FellowBadge.objects.get_or_create(fellow=fellow, badge=badge)
-                                if not record.earned:
-                                    record.earned = True
-                                    record.save()
-                                    self.log_change(request, fellow, f'Awarded {badge}.')
-                                    changed += 1
-                        elif fellow.cohort_id != selected[0].pk:
-                            self.log_change(request, fellow, f'Moved from {fellow.cohort or "unassigned"} to {selected[0]}.')
-                            fellow.cohort = selected[0]
-                            fellow.save(update_fields=['cohort'])
-                            changed += 1
-                        evaluate_and_sync_badges(fellow)
+                    if award:
+                        for badge in selected:
+                            for fellow in grant_badge(badge, people, form.cleaned_data['feedback']):
+                                self.log_change(request, fellow, f'Awarded {badge}.')
+                                changed += 1
+                    else:
+                        for fellow in people:
+                            if fellow.cohort_id != selected[0].pk:
+                                self.log_change(request, fellow, f'Moved from {fellow.cohort or "unassigned"} to {selected[0]}.')
+                                fellow.cohort = selected[0]
+                                fellow.save(update_fields=['cohort'])
+                                changed += 1
+                            evaluate_and_sync_badges(fellow)
                     self.message_user(request, f'{changed} new award(s).' if award else f'Moved {changed} fellow(s).', messages.SUCCESS)
                     return redirect(request.get_full_path())
         return render(request, 'admin/fellows/roster_review.html', {

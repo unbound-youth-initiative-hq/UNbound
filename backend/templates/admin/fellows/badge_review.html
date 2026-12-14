@@ -1,0 +1,51 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><a href="{% url 'admin:fellows_badgereview_changelist' %}">All badge reviews</a></p>
+<h2>{{ review.badge.name }} · {{ review.badge.xp_reward }} XP</h2>
+<p>{{ review.badge.description }}</p>
+<fieldset class="module aligned">
+  <h2>{{ review.get_status_display }} · {{ review.created_at|date:"M j, Y" }}</h2>
+  <div class="form-row"><strong>For</strong> {{ review.candidates.all|join:", " }}</div>
+  {% if review.submitted_by %}<div class="form-row"><strong>From</strong> {{ review.submitted_by }}</div>{% endif %}
+  {% if review.task %}
+  <div class="form-row"><strong>Assignment</strong>
+    {% if perms.fellows.view_task %}<a href="{% url 'admin:fellows_task_change' review.task_id %}" target="_blank" rel="noopener">{{ review.task.title }}</a>
+    {% else %}{{ review.task.title }}{% endif %} · {{ review.task.get_status_display }}
+    {% if review.task.cohort %} · {{ review.task.cohort }}{% endif %}
+  </div>
+  {% endif %}
+  {% if review.note %}<div class="form-row">{{ review.note|linebreaksbr }}</div>{% endif %}
+  {% if review.evidence_url %}<div class="form-row"><strong>External evidence</strong>
+    <a href="{{ review.evidence_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ review.evidence_url|truncatechars:110 }}</a>
+  </div>{% endif %}
+  {% if review.decided_at %}
+    <div class="form-row"><strong>Decision</strong> {{ review.reviewer|default:"System" }} · {{ review.decided_at }}</div>
+    {% if review.recipients.all %}<div class="form-row"><strong>Awarded to</strong> {{ review.recipients.all|join:", " }}</div>{% endif %}
+    {% if review.feedback %}<div class="form-row">{{ review.feedback|linebreaksbr }}</div>{% endif %}
+  {% endif %}
+</fieldset>
+{% if editable %}
+<form method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}{{ form.decision.errors }}
+  <fieldset class="module aligned">
+    <h2>Award participants</h2>
+    {% if people %}
+      <div class="form-row">Everyone eligible is selected. Uncheck anyone who did not participate.
+        {{ form.recipients.errors }}{{ form.recipients }}
+      </div>
+    {% else %}<p>No eligible participants remain. Close this request without an award.</p>{% endif %}
+    <div class="form-row">{{ form.feedback.errors }}{{ form.feedback.label_tag }}{{ form.feedback }}
+      <p class="help">{% if review.kind == 'nomination' %}The nominee sees feedback on approvals and requests for changes. Keep the author’s identity private.{% else %}Recipients see approval feedback. Requests for changes go to all candidates. Leave out private information.{% endif %}</p>
+    </div>
+  </fieldset>
+  <div class="submit-row">
+    {% if people %}
+      <button class="button default" type="submit" name="decision" value="approve">Approve selected</button>
+      <button class="button" type="submit" name="decision" value="return">Request changes</button>
+    {% endif %}
+    <button class="button" type="submit" name="decision" value="close">Close without award</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

@@ -45,6 +45,8 @@ Migration `0017_fellowship_catalog` replaces the demo badges with the 12 coordin
 
 In **Admin → Badges**, choose a badge and select its artwork, or upload a PNG, JPEG or WebP. An uploaded icon takes priority. In **Admin → Fellows**, open a fellow and mark the appropriate badge **Earned**.
 
+Migration `0026_milestone_reviews` adds attendance, review history, feedback, instructions and notification state. It preserves existing awards and rules and marks previous awards as already announced. The new columns on existing tables have database defaults for older writers. Test on an isolated database first using the [badge checklist](BADGE_TESTING.md). Refresh coordinator permissions with `python manage.py setup_staff_group` after reviewing any custom group permissions. Apply suggested rules only after coordinators approve them. Reversing this migration drops attendance, feedback and review history. Use a verified backup to recover those records.
+
 ## Task email drafts
 
 Open **Admin → Tasks**. With no rows selected, choose **Email about overdue tasks**. Check specific rows to switch to **Email about selected tasks**. Personal work produces one draft per fellow and shared team work produces one draft per cohort. For recipient rules, permissions, editing, and sending, see the [coordinator instructions](OPERATIONS.md#task-email-drafts).
