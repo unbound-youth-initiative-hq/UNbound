@@ -811,7 +811,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const attachment = taskAttachmentFields(form);
     const feedback = form.querySelector('.form-feedback');
     const submit = form.querySelector('[type="submit"]');
-    const cancel = form.querySelector('[type="button"]');
+    const cancel = form.querySelector('[data-cancel-task-edit]');
 
     document.getElementById('view-tasks').addEventListener('click', event => {
       const button = event.target.closest('[data-task-deadline-id]');

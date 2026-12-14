@@ -68,9 +68,12 @@
   <div class="sidebar-scrim" aria-hidden="true" hidden></div>
 
   <main class="main">
-    <button class="mobile-menu-fab" type="button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">
-      <i class="fa-solid fa-bars"></i>
-    </button>
+    <header class="mobile-topbar">
+      <span><img src="{% static 'logo.png' %}" alt="" />UNbound</span>
+      <button class="mobile-menu-fab" type="button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">
+        <i class="fa-solid fa-bars" aria-hidden="true"></i>
+      </button>
+    </header>
 
     <div class="content">
       {% for message in messages %}
@@ -592,7 +595,7 @@
       {% include 'task-attachment-fields.html' with attachment_form=edit_attachment_form allow_remove_attachment=True %}
       <p class="form-feedback" role="alert"></p>
       <div class="task-deadline-actions">
-        <button type="button" class="btn btn-ghost">Cancel</button>
+        <button type="button" class="btn btn-ghost" data-cancel-task-edit>Cancel</button>
         <button type="submit" class="btn btn-primary">Save changes</button>
       </div>
     </form>

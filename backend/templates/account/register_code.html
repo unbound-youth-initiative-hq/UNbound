@@ -108,8 +108,15 @@
     }
 
     @media (max-width: 560px) {
-      nav.top { padding: 0 24px; }
-      .login-card { padding: 34px 26px 30px; }
+      :root { --nav-h: 68px; }
+      nav.top { padding: 0 16px; }
+      nav.top .brand { font-size: 22px; }
+      nav.top .brand img { height: 38px; }
+      .login-wrap { grid-template-columns: minmax(0, 1fr); padding: calc(var(--nav-h) + 20px) 16px 28px; }
+      .login-card { padding: 28px 20px; }
+      input { width: 100%; min-width: 0; padding-inline: 10px; }
+      input::placeholder { font-size: 14px; }
+      .login-foot a { display: block; padding: 12px 0; }
       .login-card h1 { font-size: 28px; }
     }
   </style>
