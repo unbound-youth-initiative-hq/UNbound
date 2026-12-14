@@ -2,7 +2,6 @@ from base64 import b64encode
 from uuid import UUID, uuid4
 
 from django import forms
-from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -32,6 +31,7 @@ from .models import (
     InviteCode, AvailabilityRequest, Phase, ReminderBatch, ReminderDelivery, BulkTaskAssignment, TaskAttachment,
     BulkTaskRecipient, CoordinatorSubmission, generate_random_code,
 )
+from .reminders import dispatch_reminders, preview_only
 from .resource_appearance import RESOURCE_PREVIEW_OPTIONS
 from .task_assignments import (
     BULK_TASK_EDIT_FIELDS, active_fellows, adopt_existing_tasks, delete_bulk_assignments, publish_bulk_assignment,
@@ -532,8 +532,7 @@ class FellowAdmin(RosterActions, admin.ModelAdmin):
                 batch.queued_at = timezone.now()
                 batch.save(update_fields=['queued_at'])
                 batch.deliveries.filter(state='draft').update(state='queued')
-            if settings.EMAIL_BACKEND.endswith('console.EmailBackend'):
-                from .reminders import dispatch_reminders
+            if preview_only():
                 dispatch_reminders(batch.deliveries.all())
                 self.message_user(request, 'Reminder previews were written to server logs. No inbox delivery was attempted.', messages.SUCCESS)
             else:
@@ -549,7 +548,7 @@ class FellowAdmin(RosterActions, admin.ModelAdmin):
         return render(request, 'admin/fellows/fellow/reminder_preview.html', {
             **self.admin_site.each_context(request), 'opts': self.model._meta,
             'title': 'Review pending-assignment reminders', 'batch': batch,
-            'deliveries': rows, 'console_mode': settings.EMAIL_BACKEND.endswith('console.EmailBackend'),
+            'deliveries': rows, 'console_mode': preview_only(),
         })
 
 
@@ -773,8 +772,8 @@ class TaskAdmin(ResourceAppearanceAdmin, admin.ModelAdmin):
                 fields.append('status')
         return fields
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
+    def get_actions(self, request, action_location=admin.ActionLocation.CHANGE_LIST):
+        actions = super().get_actions(request, action_location=action_location)
         if getattr(request, 'registration_kind', None) in {'bulk', 'poll', 'single'}:
             actions.pop('track_future_recipients', None)
         if getattr(request, 'registration_kind', None) == 'poll':

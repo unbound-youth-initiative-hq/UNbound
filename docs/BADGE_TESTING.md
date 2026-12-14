@@ -1,6 +1,6 @@
 # Testing milestones after the inauguration
 
-Use branch `codex/badge-milestones` in a separate preview with a disposable database and test accounts. Keep the live service on `basic-launch`. Leave email delivery and Google integrations disabled. Do not copy production credentials or fellow records into this preview.
+Use the combined Django 6.1 rollout branch `codex/django-6.1-badge-rollout` in a separate preview with a disposable PostgreSQL 15+ database and test accounts. Keep the live service on `basic-launch`. Leave email delivery and Google integrations disabled. Do not copy production credentials or fellow records into this preview.
 
 ## Prepare the preview
 
@@ -32,11 +32,33 @@ Use branch `codex/badge-milestones` in a separate preview with a disposable data
 
 ## Run the automated checks
 
-From `backend/` in a development environment with the project requirements and Node.js available, run the following commands. The Django test settings use in-memory SQLite and an in-memory email backend.
+From `backend/` in a development environment with the project requirements and Node.js available, run the following commands. The Django test settings use in-memory SQLite and an in-memory email backend. SQLite skips the simultaneous approval test because it lacks the required row locks.
 
 ```sh
 python manage.py check --settings=unbound.test_settings
 python manage.py makemigrations --check --dry-run --settings=unbound.test_settings
 python manage.py test fellows --settings=unbound.test_settings
 node --test tests/*.test.cjs
+```
+
+To include the concurrency test, use a disposable local PostgreSQL cluster with a role allowed to create a test database. From `backend/`, set `PGUSER` to that role and `PGHOST` to the cluster’s private socket directory. The following command uses a separate test database and keeps the other isolated test settings.
+
+```sh
+python - <<'TEST'
+import os
+import django
+from django.conf import settings
+from django.core.management import call_command
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "unbound.test_settings"
+if not os.path.isabs(os.environ["PGHOST"]):
+    raise ValueError("Use a local PostgreSQL socket directory")
+settings.DATABASES = {"default": {
+    "ENGINE": "django.db.backends.postgresql", "NAME": "postgres",
+    "HOST": os.environ["PGHOST"], "USER": os.environ["PGUSER"],
+    "TEST": {"NAME": "test_unbound_rollout"},
+}}
+django.setup()
+call_command("test", "fellows")
+TEST
 ```

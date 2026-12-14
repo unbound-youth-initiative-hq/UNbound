@@ -7,7 +7,7 @@ os.environ['GOOGLE_INTEGRATIONS_ENABLED'] = 'false'
 os.environ.pop('DATABASE_URL', None)
 from .settings import *  # noqa: E402,F403
 DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
-EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
+MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}}
 SECURE_SSL_REDIRECT = False
 STORAGES['staticfiles'] = {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'}
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']

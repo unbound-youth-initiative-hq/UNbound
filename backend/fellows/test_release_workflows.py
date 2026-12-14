@@ -269,6 +269,17 @@ class ReleaseWorkflowTests(TestCase):
         self.client.post('/accounts/signup/', {'email': 'bypass@example.com', 'password1': 'not-a-real-password', 'password2': 'not-a-real-password'})
         self.assertEqual(get_user_model().objects.count(), count)
 
+    @override_settings(MAILERS={'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'}})
+    def test_console_reminders_stay_in_preview_mode(self):
+        Task.objects.create(title='Pending', assigned_to=self.fellow, cohort=self.cohort, source='unbound')
+        url = reverse('admin:fellows_fellow_send_pending_reminders')
+        self.assertContains(self.client.get(url), 'Write previews to logs')
+        batch = ReminderBatch.objects.get()
+        with patch('fellows.reminders.send_mail', return_value=1) as preview:
+            self.assertEqual(self.client.post(url, {'batch_id': str(batch.pk)}).status_code, 302)
+            preview.assert_called_once()
+        self.assertEqual(batch.deliveries.get().state, 'previewed')
+
     def test_reminder_batch_repost_does_not_send_duplicates(self):
         Task.objects.create(title='Pending', assigned_to=self.fellow, cohort=self.cohort, source='unbound')
         url = reverse('admin:fellows_fellow_send_pending_reminders')

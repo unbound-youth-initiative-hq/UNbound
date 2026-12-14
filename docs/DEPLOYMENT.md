@@ -2,6 +2,12 @@
 
 Delivery target: the GitHub `basic-launch` branch. The complete Google-integrated version is retained on `testing/backend`. This checkout contains the identity-only launch configuration. See [LAUNCH.md](LAUNCH.md) for Google setup, deferred features, acceptance checks and access to the previous complete build.
 
+## Django 6.1 and milestone preview
+
+Use [the isolated badge testing guide](BADGE_TESTING.md) before promoting this branch. Verify that the target database runs PostgreSQL 15 or newer. The combined rollout uses Django 6.1.4 with the existing Python 3.14 series. Migration `0026` preserves current rules and awards. Applying suggested badge rules is a separate admin action.
+
+Django now reads the existing `EMAIL_BACKEND` and SMTP environment variables through `MAILERS`. The default console backend keeps reminders in preview mode. Django 6.1 reports `mail.E001` and exits with an error on `check --deploy` in this mode. An ordinary `check` can still pass. Review this before enabling a deployment gate. Use the SMTP backend with approved credentials only when real delivery is intended. Keep test and preview credentials separate from production.
+
 ## Local setup
 
 From `backend/`, create a Python 3.14 environment and install `requirements.txt`. Copy `.env.example` to `.env` and fill Google credentials locally. Run `python manage.py migrate`, `python manage.py createsuperuser`, `python manage.py setup_staff_group`, then `python manage.py runserver`.

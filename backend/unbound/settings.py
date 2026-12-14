@@ -271,12 +271,20 @@ ACCOUNT_ADAPTER = 'fellows.adapter.UnboundAccountAdapter'
 # ──────────────────────────────────────────────
 # Email Configuration
 # ──────────────────────────────────────────────
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
-EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '15'))
-EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
-EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 't')
-EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+# Keep Render's existing environment keys while using Django 6.1 mailers.
+MAILERS = {
+    'default': {
+        'BACKEND': os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend'),
+    },
+}
+if MAILERS['default']['BACKEND'] == 'django.core.mail.backends.smtp.EmailBackend':
+    MAILERS['default']['OPTIONS'] = {
+        'host': os.getenv('EMAIL_HOST', 'smtp.gmail.com'),
+        'port': int(os.getenv('EMAIL_PORT', '587')),
+        'use_tls': os.getenv('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 't'),
+        'username': os.getenv('EMAIL_HOST_USER', ''),
+        'password': os.getenv('EMAIL_HOST_PASSWORD', ''),
+        'timeout': int(os.getenv('EMAIL_TIMEOUT', '15')),
+    }
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'UNbound Fellowship <noreply@unbound.org>')
 SITE_BASE_URL = os.getenv('SITE_BASE_URL', 'http://localhost:8000')

@@ -1,15 +1,19 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management import call_command
-from django.test import Client, TestCase
+from django.core.exceptions import ValidationError
+from django.db import connections
+from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .forms import BadgeAdminForm
-from .milestones import Rule, State, nomination_code
+from .milestones import Rule, State, decide, nomination_code
 from .models import (
     Badge, BadgeReview, BulkTaskAssignment, Cohort, ConfirmedMeeting, Fellow, FellowBadge, MeetingAttendance, Task,
 )
@@ -305,3 +309,38 @@ class MilestoneTests(TestCase):
         self.assertEqual(self.jo.badges.get(badge=self.badge).feedback, 'Great work')
         updated = FellowBadge.objects.get(pk=old.pk)
         self.assertEqual((updated.earned_at, updated.feedback, updated.announced), (old.earned_at, 'Original', True))
+
+
+class ConcurrentBadgeReviewTests(TransactionTestCase):
+    @skipUnlessDBFeature('has_select_for_update_of')
+    def test_two_coordinators_cannot_approve_the_same_review_twice(self):
+        users = get_user_model().objects
+        fellow = Fellow.objects.create(user=users.create_user('recipient'))
+        reviewers = [users.create_user(name, is_staff=True) for name in ('first', 'second')]
+        badge = Badge.objects.create(name='Prototype review', trigger_type=Rule.EVIDENCE, xp_reward=125)
+        review = BadgeReview.objects.create(badge=badge, kind=Rule.EVIDENCE, submitted_by=fellow)
+        review.candidates.add(fellow)
+        ready = Barrier(2, timeout=10)
+
+        def approve(reviewer):
+            try:
+                connections['default'].ensure_connection()
+                ready.wait()
+                decide(review.pk, reviewer, 'approve', [fellow.pk], reviewer.username)
+                return reviewer.pk
+            except ValidationError as exc:
+                self.assertEqual(exc.messages, ['This review has already been handled.'])
+                return None
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(approve, reviewers))
+        review.refresh_from_db()
+        fellow.refresh_from_db()
+        self.assertEqual(review.status, State.APPROVED)
+        self.assertCountEqual(results, [review.reviewer_id, None])
+        self.assertEqual(list(review.recipients.all()), [fellow])
+        award = FellowBadge.objects.get(fellow=fellow, badge=badge, earned=True)
+        self.assertEqual(award.feedback, review.reviewer.username)
+        self.assertEqual(fellow.xp_points, 125)
